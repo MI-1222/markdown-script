@@ -4,3 +4,7 @@
 # node
 node_modules/
 dist/
+
+# 生成物
+src/output/
+*.pdf
