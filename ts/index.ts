@@ -40,11 +40,13 @@ export function createMarkdownRenderer(srcBasePath: string): MarkdownIt {
   return md;
 }
 
-/** Markdown ファイルを読み込み、HTML 文字列として返す。ファイルが存在しない場合は終了する。 */
+/**
+ * Markdown ファイルを読み込み、HTML 文字列として返す。
+ * ファイルが存在しない場合は、例外を投げる。
+ */
 function renderMarkdown(mdPath: string, srcBasePath: string): string {
   if (!fs.existsSync(mdPath)) {
-    console.error(`起点のファイル ${TARGET_FILE} が見つからず失敗しました。`);
-    process.exit(1);
+    throw new Error(`起点のファイル ${mdPath} が見つかりません。`);
   }
   const md = createMarkdownRenderer(srcBasePath);
   return md.render(fs.readFileSync(mdPath, 'utf8'));
@@ -390,6 +392,13 @@ async function main(): Promise<void> {
   await generatePDF(OUTPUT_DIR);
 }
 
+/** 失敗の原因を標準エラー出力へ書き、終了コードを 1 にする。 */
+function reportFailure(error: unknown): void {
+  const reason = error instanceof Error ? error.message : String(error);
+  console.error(`PDF の生成に失敗しました。${reason}`);
+  process.exitCode = 1;
+}
+
 if (require.main === module) {
-  main().catch(console.error);
+  main().catch(reportFailure);
 }
