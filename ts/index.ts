@@ -1,0 +1,370 @@
+import fs from 'fs';
+import path from 'path';
+import MarkdownIt from 'markdown-it';
+import markdownItInclude from 'markdown-it-include';
+import markdownItNamedHeaders from 'markdown-it-named-headers';
+import markdownItGithubAlerts from 'markdown-it-github-alerts';
+import * as cheerio from 'cheerio';
+import puppeteer from 'puppeteer';
+
+/** プロジェクトルート。`dist/` の一つ上を指す。 */
+const ROOT_PATH = path.join(__dirname, '..');
+const SRC_BASE_PATH = path.join(ROOT_PATH, 'src');
+const CSS_PATH = path.join(ROOT_PATH, 'styles.css');
+const FONTS_DIR = path.join(ROOT_PATH, 'fonts');
+const TARGET_FILE = process.argv[2] || 'docs/index.md';
+const OUTPUT_DIR = path.join(SRC_BASE_PATH, 'output');
+
+/** `MarkdownIt` インスタンスを生成して返す。 */
+function createMarkdownRenderer(srcBasePath: string): MarkdownIt {
+  const md = new MarkdownIt({ breaks: true, html: true })
+    .use(markdownItInclude, { root: srcBasePath })
+    .use(markdownItNamedHeaders)
+    .use(markdownItGithubAlerts);
+
+  // include の展開後のソースから BOM (U+FEFF) を除去する。
+  md.core.ruler.after('include', 'strip_bom', (state) => {
+    state.src = state.src.replace(/﻿/g, '');
+  });
+  return md;
+}
+
+/** Markdown ファイルを読み込み、HTML 文字列として返す。ファイルが存在しない場合は終了する。 */
+function renderMarkdown(mdPath: string, srcBasePath: string): string {
+  if (!fs.existsSync(mdPath)) {
+    console.error(`起点のファイル ${TARGET_FILE} が見つからず失敗しました。`);
+    process.exit(1);
+  }
+  const md = createMarkdownRenderer(srcBasePath);
+  return md.render(fs.readFileSync(mdPath, 'utf8'));
+}
+
+/** テーブル行の構築中に保持する状態。 */
+interface RowState {
+  /** スライド列の `td`。`rowspan` を延ばすために保持する。 */
+  currentSlideTd: cheerio.Cheerio<any> | null;
+  currentSlideRowspan: number;
+  /** 話し手列のテキスト。 */
+  currentSpeaker: string;
+  /** 進行列に積まれた要素。 */
+  currentProgressEls: cheerio.Cheerio<any>[];
+  /** ト書き列に積まれた要素。 */
+  currentNotesEls: cheerio.Cheerio<any>[];
+  /** 次の行に割り当てるスライド画像。 */
+  pendingSlideImg: cheerio.Cheerio<any> | null;
+  /** 次に生成する行に改ページのクラスを付与するかどうか。 */
+  isNextPageBreak: boolean;
+}
+
+/** 空の `RowState` を生成して返す。 */
+function createRowState(): RowState {
+  return {
+    currentSlideTd: null,
+    currentSlideRowspan: 0,
+    currentSpeaker: '',
+    currentProgressEls: [],
+    currentNotesEls: [],
+    pendingSlideImg: null,
+    isNextPageBreak: false,
+  };
+}
+
+/**
+ * 蓄積した状態から `<tr>` を生成して `<tbody>` に追加し、行の状態をリセットする。
+ * 話し手、進行、ト書きがいずれも空の場合はスキップする。
+ */
+function flushRow(
+  $: cheerio.CheerioAPI,
+  $tbody: cheerio.Cheerio<any>,
+  state: RowState,
+): void {
+  const {
+    currentSpeaker,
+    currentProgressEls,
+    currentNotesEls,
+    pendingSlideImg,
+  } = state;
+  if (
+    !currentSpeaker &&
+    currentProgressEls.length === 0 &&
+    currentNotesEls.length === 0
+  )
+    return;
+
+  const $tr = $('<tr>');
+  if (state.isNextPageBreak) {
+    $tr.addClass('page-break');
+    state.isNextPageBreak = false;
+  }
+
+  if (pendingSlideImg) {
+    state.currentSlideTd = $('<td rowspan="1"></td>').append(pendingSlideImg);
+    $tr.append(state.currentSlideTd);
+    state.currentSlideRowspan = 1;
+    state.pendingSlideImg = null;
+  } else if (state.currentSlideTd) {
+    state.currentSlideRowspan++;
+    state.currentSlideTd.attr('rowspan', state.currentSlideRowspan.toString());
+  } else {
+    state.currentSlideTd = $('<td rowspan="1"></td>');
+    $tr.append(state.currentSlideTd);
+    state.currentSlideRowspan = 1;
+  }
+
+  $tr.append(
+    $('<td class="col-speaker"></td>').append($('<div/>').html(currentSpeaker)),
+  );
+
+  const $progressWrapper = $('<div></div>');
+  currentProgressEls.forEach(($el) => $progressWrapper.append($el));
+  $tr.append($('<td></td>').append($progressWrapper));
+
+  const $notesTd = $('<td class="col-notes"></td>');
+  currentNotesEls.forEach(($el) => $notesTd.append($el));
+  $tr.append($notesTd);
+
+  $tbody.append($tr);
+
+  state.currentProgressEls = [];
+  state.currentNotesEls = [];
+}
+
+/**
+ * `md-content` 内の要素をスライド、話し手、進行、ト書きに振り分けて状態に蓄積する。
+ *
+ * - `page-break-marker`: 改ページ。行を確定し、次の行に `page-break` のクラスを付与する。
+ * - `img`、または `img` を含む `p`: スライド列。行の区切りを兼ねる。
+ * - `h4`: 話し手列。行の区切りを兼ねる。
+ * - `h4` 以外の見出し: ト書き列。`div` に変換して追加する。
+ * - その他: 進行列。
+ */
+function classifyElement(
+  $: cheerio.CheerioAPI,
+  el: any,
+  $tbody: cheerio.Cheerio<any>,
+  state: RowState,
+): void {
+  const $el = $(el);
+  const tagName = el.tagName.toLowerCase();
+
+  if (tagName === 'div' && $el.hasClass('page-break-marker')) {
+    flushRow($, $tbody, state);
+    state.currentSpeaker = '';
+    state.isNextPageBreak = true;
+    state.currentSlideTd = null;
+    return;
+  }
+
+  if (tagName === 'img' || (tagName === 'p' && $el.find('img').length > 0)) {
+    const $img = tagName === 'img' ? $el : $el.find('img').first();
+    const isSpeakerOnly =
+      !!state.currentSpeaker &&
+      state.currentProgressEls.length === 0 &&
+      state.currentNotesEls.length === 0;
+    if (isSpeakerOnly) {
+      state.currentSlideTd = null;
+    } else {
+      flushRow($, $tbody, state);
+      state.currentSpeaker = '';
+      state.currentSlideTd = null;
+    }
+    state.pendingSlideImg = $img.clone();
+    return;
+  }
+
+  if (tagName === 'h4') {
+    flushRow($, $tbody, state);
+    state.currentSpeaker = $el.html() || '';
+    return;
+  }
+
+  if (/^h[1-6]$/.test(tagName)) {
+    const $div = $el.clone();
+    if ($div[0]) $div[0].tagName = 'div';
+    $div.removeAttr('id');
+
+    if (tagName === 'h2' || tagName === 'h3') {
+      flushRow($, $tbody, state);
+      state.currentSpeaker = '';
+    }
+
+    if (tagName === 'h2') return;
+
+    state.currentNotesEls.push($div);
+    return;
+  }
+
+  state.currentProgressEls.push($el.clone());
+}
+
+/** プロジェクト同梱の Noto Sans JP フォント用の `@font-face` CSS を生成する。 */
+function buildFontFaceCss(fontsDir: string): string {
+  /** Regular のフォントファイルのパス。 */
+  const regularPath = path.join(fontsDir, 'NotoSansJP-Regular.ttf');
+  /** Medium のフォントファイルのパス。 */
+  const mediumPath = path.join(fontsDir, 'NotoSansJP-Medium.ttf');
+  /** Bold のフォントファイルのパス。 */
+  const boldPath = path.join(fontsDir, 'NotoSansJP-Bold.ttf');
+
+  /** 組み立てた `@font-face` の CSS。 */
+  let css = '';
+  if (fs.existsSync(regularPath)) {
+    css += `
+      @font-face {
+        font-family: 'Noto Sans JP';
+        src: url('file://${regularPath}') format('truetype');
+        font-weight: 400;
+        font-style: normal;
+      }
+    `;
+  }
+  if (fs.existsSync(mediumPath)) {
+    css += `
+      @font-face {
+        font-family: 'Noto Sans JP';
+        src: url('file://${mediumPath}') format('truetype');
+        font-weight: 500;
+        font-style: normal;
+      }
+    `;
+  }
+  if (fs.existsSync(boldPath)) {
+    css += `
+      @font-face {
+        font-family: 'Noto Sans JP';
+        src: url('file://${boldPath}') format('truetype');
+        font-weight: 700;
+        font-style: normal;
+      }
+    `;
+  }
+  return css;
+}
+
+/** `styles.css` とフォントの設定を読み込んで `<head>` に埋め込む。 */
+function injectStyles(
+  $: cheerio.CheerioAPI,
+  cssPath: string,
+  fontsDir: string,
+): void {
+  const fontFaceCss = buildFontFaceCss(fontsDir);
+  if (fontFaceCss) {
+    $('head').append(`<style>${fontFaceCss}</style>`);
+  }
+  if (fs.existsSync(cssPath)) {
+    const css = fs.readFileSync(cssPath, 'utf8');
+    $('head').append(`<style>${css}</style>`);
+  }
+}
+
+/** Markdown から変換した `rawHtml` を受け取り、台本形式の HTML ドキュメントを返す。 */
+function buildScriptHtml(rawHtml: string, srcBasePath: string): string {
+  const $ = cheerio.load(`
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>Script</title>
+  <base href="file://${srcBasePath}/">
+</head>
+<body>
+  <table>
+    <thead>
+      <tr>
+        <th>スライド</th>
+        <th>話し手</th>
+        <th class="col-progress">進行</th>
+        <th>ト書き</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+  <div id="md-content" style="display:none;">${rawHtml}</div>
+</body>
+</html>
+`);
+
+  $('#md-content blockquote, #md-content .markdown-alert').addClass(
+    'center-text',
+  );
+
+  // 2 回以上連続する `hr` を検知し、改ページのマーカーに変換する。
+  $('#md-content hr').each((_, hrEl) => {
+    const $hr = $(hrEl);
+    if (!$hr.parent().length) return;
+
+    let next = $hr.next();
+    let count = 1;
+    while (next.length && next[0]?.tagName?.toLowerCase() === 'hr') {
+      const toRemove = next;
+      next = next.next();
+      toRemove.remove();
+      count++;
+    }
+    if (count >= 2) {
+      $hr.replaceWith('<div class="page-break-marker"></div>');
+    }
+  });
+
+  const $tbody = $('tbody');
+  const state = createRowState();
+  $('#md-content')
+    .children()
+    .each((_, el) => classifyElement($, el, $tbody, state));
+  flushRow($, $tbody, state);
+
+  $('#md-content').remove();
+  injectStyles($, CSS_PATH, FONTS_DIR);
+
+  return $.html();
+}
+
+/** 出力ディレクトリを作成し、HTML ファイルを書き出す。 */
+function writeHtmlOutput(html: string, outputDir: string): void {
+  if (!fs.existsSync(outputDir)) {
+    fs.mkdirSync(outputDir, { recursive: true });
+  }
+  fs.writeFileSync(path.join(outputDir, 'output.html'), html);
+}
+
+/** Puppeteer で HTML を A4 の PDF として書き出す。 */
+async function generatePDF(outputDir: string): Promise<void> {
+  const outputHtmlPath = path.join(outputDir, 'output.html');
+  console.log('Puppeteer を起動。');
+  const browser = await puppeteer.launch({
+    headless: true,
+    args: ['--no-sandbox', '--disable-setuid-sandbox'],
+  });
+  const page = await browser.newPage();
+  await page.goto(`file://${outputHtmlPath}`, { waitUntil: 'networkidle0' });
+  await page.evaluateHandle('document.fonts.ready');
+  await page.emulateMediaType('print');
+
+  const outputPdfPath = path.join(outputDir, 'output.pdf');
+  console.log('PDF を書き出し中。');
+  await page.pdf({
+    path: outputPdfPath,
+    format: 'A4',
+    margin: { top: '20px', bottom: '35px', left: '20px', right: '20px' },
+    printBackground: true,
+    displayHeaderFooter: true,
+    headerTemplate: '<span></span>',
+    footerTemplate: `
+      <div style="width:100%;text-align:center;font-size:10px;color:#555;font-family:sans-serif;">
+        <span class="pageNumber"></span> / <span class="totalPages"></span>
+      </div>`,
+  });
+
+  await browser.close();
+  console.log(`PDF の生成に成功: ${outputPdfPath}`);
+}
+
+async function main(): Promise<void> {
+  const mdPath = path.join(SRC_BASE_PATH, TARGET_FILE);
+  const rawHtml = renderMarkdown(mdPath, SRC_BASE_PATH);
+  const finalHtml = buildScriptHtml(rawHtml, SRC_BASE_PATH);
+  writeHtmlOutput(finalHtml, OUTPUT_DIR);
+  await generatePDF(OUTPUT_DIR);
+}
+
+main().catch(console.error);
