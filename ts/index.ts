@@ -7,6 +7,14 @@ import markdownItGithubAlerts from 'markdown-it-github-alerts';
 import * as cheerio from 'cheerio';
 import puppeteer from 'puppeteer';
 
+/**
+ * Markdown の台本を、スライド、話し手、進行、ト書きの 4 列のテーブルに振り分け、PDF に書き出す。
+ *
+ * `export` した関数は、ファイルの読み書きと Puppeteer の起動を伴わず、
+ * Markdown から変換した HTML 文字列だけで呼び出せる。
+ * 実行の入口は、このファイルを直接実行したときだけ動く。
+ */
+
 /** プロジェクトルート。`dist/` の一つ上を指す。 */
 const ROOT_PATH = path.join(__dirname, '..');
 const SRC_BASE_PATH = path.join(ROOT_PATH, 'src');
@@ -15,8 +23,11 @@ const FONTS_DIR = path.join(ROOT_PATH, 'fonts');
 const TARGET_FILE = process.argv[2] || 'docs/index.md';
 const OUTPUT_DIR = path.join(SRC_BASE_PATH, 'output');
 
-/** `MarkdownIt` インスタンスを生成して返す。 */
-function createMarkdownRenderer(srcBasePath: string): MarkdownIt {
+/**
+ * `MarkdownIt` インスタンスを生成して返す。
+ * `srcBasePath` は、`!!!include(path)!!!` のパスを解決する基準のディレクトリである。
+ */
+export function createMarkdownRenderer(srcBasePath: string): MarkdownIt {
   const md = new MarkdownIt({ breaks: true, html: true })
     .use(markdownItInclude, { root: srcBasePath })
     .use(markdownItNamedHeaders)
@@ -24,7 +35,7 @@ function createMarkdownRenderer(srcBasePath: string): MarkdownIt {
 
   // include の展開後のソースから BOM (U+FEFF) を除去する。
   md.core.ruler.after('include', 'strip_bom', (state) => {
-    state.src = state.src.replace(/﻿/g, '');
+    state.src = state.src.replace(/\uFEFF/g, '');
   });
   return md;
 }
@@ -40,7 +51,7 @@ function renderMarkdown(mdPath: string, srcBasePath: string): string {
 }
 
 /** テーブル行の構築中に保持する状態。 */
-interface RowState {
+export interface RowState {
   /** スライド列の `td`。`rowspan` を延ばすために保持する。 */
   currentSlideTd: cheerio.Cheerio<any> | null;
   currentSlideRowspan: number;
@@ -57,7 +68,7 @@ interface RowState {
 }
 
 /** 空の `RowState` を生成して返す。 */
-function createRowState(): RowState {
+export function createRowState(): RowState {
   return {
     currentSlideTd: null,
     currentSlideRowspan: 0,
@@ -73,7 +84,7 @@ function createRowState(): RowState {
  * 蓄積した状態から `<tr>` を生成して `<tbody>` に追加し、行の状態をリセットする。
  * 話し手、進行、ト書きがいずれも空の場合はスキップする。
  */
-function flushRow(
+export function flushRow(
   $: cheerio.CheerioAPI,
   $tbody: cheerio.Cheerio<any>,
   state: RowState,
@@ -138,7 +149,7 @@ function flushRow(
  * - `h4` 以外の見出し: ト書き列。`div` に変換して追加する。
  * - その他: 進行列。
  */
-function classifyElement(
+export function classifyElement(
   $: cheerio.CheerioAPI,
   el: any,
   $tbody: cheerio.Cheerio<any>,
@@ -257,8 +268,14 @@ function injectStyles(
   }
 }
 
-/** Markdown から変換した `rawHtml` を受け取り、台本形式の HTML ドキュメントを返す。 */
-function buildScriptHtml(rawHtml: string, srcBasePath: string): string {
+/**
+ * Markdown から変換した `rawHtml` を 4 列のテーブルに振り分け、cheerio のドキュメントとして返す。
+ * スタイルとフォントは埋め込まない。ファイルは読み込まない。
+ */
+export function buildScriptDocument(
+  rawHtml: string,
+  srcBasePath: string,
+): cheerio.CheerioAPI {
   const $ = cheerio.load(`
 <!DOCTYPE html>
 <html lang="ja">
@@ -314,8 +331,13 @@ function buildScriptHtml(rawHtml: string, srcBasePath: string): string {
   flushRow($, $tbody, state);
 
   $('#md-content').remove();
-  injectStyles($, CSS_PATH, FONTS_DIR);
+  return $;
+}
 
+/** `rawHtml` から、スタイルとフォントを埋め込んだ台本形式の HTML 文字列を返す。 */
+function buildScriptHtml(rawHtml: string, srcBasePath: string): string {
+  const $ = buildScriptDocument(rawHtml, srcBasePath);
+  injectStyles($, CSS_PATH, FONTS_DIR);
   return $.html();
 }
 
@@ -359,6 +381,7 @@ async function generatePDF(outputDir: string): Promise<void> {
   console.log(`PDF の生成に成功: ${outputPdfPath}`);
 }
 
+/** 起点の Markdown から HTML と PDF を生成する。 */
 async function main(): Promise<void> {
   const mdPath = path.join(SRC_BASE_PATH, TARGET_FILE);
   const rawHtml = renderMarkdown(mdPath, SRC_BASE_PATH);
@@ -367,4 +390,6 @@ async function main(): Promise<void> {
   await generatePDF(OUTPUT_DIR);
 }
 
-main().catch(console.error);
+if (require.main === module) {
+  main().catch(console.error);
+}
