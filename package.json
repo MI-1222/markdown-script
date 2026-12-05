@@ -1,0 +1,12 @@
+{
+  "name": "markdown-script",
+  "version": "0.1.0",
+  "description": "",
+  "license": "MIT",
+  "author": "MI-1222",
+  "type": "commonjs",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  }
+}
