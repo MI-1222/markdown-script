@@ -8,5 +8,18 @@
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "dependencies": {
+    "cheerio": "^1.2.0",
+    "markdown-it": "^14.3.3",
+    "markdown-it-github-alerts": "^1.0.1",
+    "markdown-it-include": "^2.0.0",
+    "markdown-it-named-headers": "^0.0.4",
+    "puppeteer": "^24.43.1"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "^14.2.0",
+    "@types/node": "^25.9.12",
+    "typescript": "^6.0.3"
   }
 }
