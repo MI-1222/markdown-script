@@ -10,6 +10,8 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tests",
     "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
     "start": "node dist/index.js",
     "watch": "tsc && node dist/watch.js",
     "diff-pdf": "node dist/diff-pdf.js",
@@ -29,6 +31,7 @@
   "devDependencies": {
     "@types/markdown-it": "^14.2.0",
     "@types/node": "^25.9.12",
+    "pdfjs-dist": "6.5.438",
     "prettier": "^3.10.1",
     "typescript": "^6.0.3",
     "vitest": "5.1.2"
