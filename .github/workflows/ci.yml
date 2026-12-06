@@ -49,3 +49,12 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      # サンプルの台本から PDF を生成できることを確かめる。
+      # PDF が空の場合も失敗させる。
+      - name: Generate sample PDF
+        run: |
+          mkdir src
+          cp -R example/src/. src/
+          npm start
+          test -s src/output/output.pdf
