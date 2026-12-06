@@ -1,0 +1,82 @@
+name: Build Script PDF and Notify Discord
+
+# 台本の PDF と、直前の版との差分 PDF を生成し、Discord へ送るワークフローの雛形。
+# 台本のリポジトリの `.github/workflows/` に写して使う。
+# このリポジトリの `.github/workflows/` には置かない (このリポジトリのツール自体の検証は `ci.yml` が行う)。
+#
+# 前提:
+# - リポジトリのルートに、このツールと、git で管理する台本のディレクトリ `src/` がある
+# - 差分 PDF は、`src/` の変更だけを対象にする
+#
+# 必要な Secrets:
+# - `DISCORD_WEBHOOK_URL`: 送信先チャンネルの Webhook URL
+#   (リポジトリの Settings、Secrets and variables、Actions の順に開き、New repository secret で登録する)
+on:
+  push:
+    # 通知の対象のブランチ。対象を増やすときは、行を足す。
+    # パターンも書ける (例: `'script/**'`)。
+    branches:
+      - main
+    # 通知の対象のパス。台本のディレクトリ以外の変更では、実行しない。
+    # 台本のディレクトリを変えた場合は、ここと、差分の対象 (`ts/diff-pdf.ts` の既定値 `src`) を合わせる。
+    paths:
+      - 'src/**'
+  # 手動実行。実行すると、実際に Discord へ送信される。
+  workflow_dispatch:
+
+# 読み取り専用にする。依存の導入やビルドを行うため、書き込み権限は与えない。
+permissions:
+  contents: read
+
+jobs:
+  build-and-notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          # 直前の版との差分を取るため、全履歴を取得する。
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Puppeteer Chrome
+        run: npx puppeteer browsers install chrome
+
+      - name: Build TypeScript
+        run: npm run build
+
+      - name: Generate main script PDF
+        run: npm start
+
+      # 差分の起点は、push 前の先頭のコミット。
+      # ブランチの新規作成などで起点が無い場合は、直前のコミットを使う。
+      # 外部から来る値は、`run:` に直接埋め込まず、環境変数で渡す。
+      - name: Extract diff and generate diff PDF
+        run: |
+          BEFORE_SHA="$PUSH_BEFORE_SHA"
+          if [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            BEFORE_SHA=$(git rev-parse HEAD~1 2>/dev/null || echo "HEAD")
+          fi
+          BEFORE_SHA="$BEFORE_SHA" AFTER_SHA="$GITHUB_SHA" npm run diff-pdf
+        env:
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+
+      - name: Send notifications to Discord
+        run: npm run notify
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          COMMIT_AUTHOR: ${{ github.event.head_commit.author.name }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
