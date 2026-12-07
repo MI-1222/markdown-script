@@ -470,6 +470,10 @@ npm run check          # 型検査と整形の検査
 npm run format         # Prettier で整形
 ```
 
+## 関連資料
+
+- [開発ログ](docs/development-log.md): 実運用で見つかった課題と、その対応の経緯をまとめています
+
 ## ライセンス
 
 [MIT License](LICENSE)
