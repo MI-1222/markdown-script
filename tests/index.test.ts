@@ -179,6 +179,242 @@ describe('スライド画像と rowspan', () => {
   });
 });
 
+/**
+ * 行ごとのスライド画像の `src` と、各列のテキストを返す。
+ * `slide` は、結合されてスライド列が無い行では `null`、空のスライド列では空文字列になる。
+ */
+function readSlideRows(markdown: string) {
+  const $ = renderScript(markdown);
+  return $('tbody tr')
+    .toArray()
+    .map((tr) => {
+      const $tr = $(tr);
+      const $slide = $tr.children('td[rowspan]');
+      return {
+        slide: $slide.length ? ($slide.find('img').attr('src') ?? '') : null,
+        speaker: $tr.find('td.col-speaker').text().trim(),
+        progress: $tr.find('td.col-speaker + td').text().trim(),
+      };
+    });
+}
+
+describe('画像と同じ段落に書いた本文', () => {
+  it('画像の前の本文が前の行に、後の本文が新しい行に残ることの確認に成功。', () => {
+    const rows = readSlideRows(
+      ['#### 話し手A', '前の台詞。', '![](assets/a.png)', '後の台詞。'].join(
+        '\n',
+      ),
+    );
+
+    expect(rows).toEqual([
+      { slide: '', speaker: '話し手A', progress: '前の台詞。' },
+      { slide: 'assets/a.png', speaker: '', progress: '後の台詞。' },
+    ]);
+  });
+
+  it('画像の直後の本文が、空行を挟んだ場合と同じ表になることの確認に成功。', () => {
+    const expected = [
+      { slide: 'assets/a.png', speaker: '話し手A', progress: '台詞。' },
+    ];
+
+    expect(
+      readSlideRows(['#### 話し手A', '![](assets/a.png)', '台詞。'].join('\n')),
+    ).toEqual(expected);
+    expect(
+      readSlideRows(
+        ['#### 話し手A', '![](assets/a.png)', '', '台詞。'].join('\n'),
+      ),
+    ).toEqual(expected);
+    expect(
+      renderScript('#### 話し手A\n![](assets/a.png)\n台詞。')('tbody br'),
+    ).toHaveLength(0);
+  });
+
+  it('文の途中の画像の前後で、文が 2 行に分かれて残ることの確認に成功。', () => {
+    const rows = readSlideRows('これは ![](assets/a.png) の説明。');
+
+    expect(rows).toEqual([
+      { slide: '', speaker: '', progress: 'これは' },
+      { slide: 'assets/a.png', speaker: '', progress: 'の説明。' },
+    ]);
+  });
+
+  it('1 つの段落の 2 枚の画像と本文が、すべて残ることの確認に成功。', () => {
+    const rows = readSlideRows(
+      [
+        '![](assets/a.png)',
+        '![](assets/b.png)',
+        '一。',
+        '![](assets/c.png)',
+        '二。',
+      ].join('\n'),
+    );
+
+    expect(rows).toEqual([
+      { slide: 'assets/a.png', speaker: '', progress: '' },
+      { slide: 'assets/b.png', speaker: '', progress: '一。' },
+      { slide: 'assets/c.png', speaker: '', progress: '二。' },
+    ]);
+  });
+
+  it('装飾の内側の画像の前後で、本文と装飾が残ることの確認に成功。', () => {
+    const markdown = '**前の台詞。![](assets/a.png)後の台詞。**';
+    const $ = renderScript(markdown);
+
+    expect(readSlideRows(markdown)).toEqual([
+      { slide: '', speaker: '', progress: '前の台詞。' },
+      { slide: 'assets/a.png', speaker: '', progress: '後の台詞。' },
+    ]);
+
+    expect(
+      $('tbody td.col-speaker + td strong')
+        .toArray()
+        .map((el) => $(el).text()),
+    ).toEqual(['前の台詞。', '後の台詞。']);
+  });
+
+  it('装飾の内側で、画像に隣接しない改行が残ることの確認に成功。', () => {
+    const $ = renderScript(
+      '前の台詞。<span><br>後の台詞。<img src="assets/a.png"></span>',
+    );
+
+    expect($('tbody td.col-speaker + td span br')).toHaveLength(1);
+  });
+
+  it('生の HTML の画像が、スライド列に入ることの確認に成功。', () => {
+    const rows = readSlideRows(
+      ['#### 話し手A', '', '<img src="assets/a.png">', '', '台詞。'].join('\n'),
+    );
+
+    expect(rows).toEqual([
+      { slide: 'assets/a.png', speaker: '話し手A', progress: '台詞。' },
+    ]);
+  });
+
+  it('画像と接するコメントから、空の段落が生まれないことの確認に成功。', () => {
+    const $ = renderScript('![](assets/a.png)<!-- メモ -->');
+
+    expect($('tbody tr')).toHaveLength(1);
+    expect($('tbody td.col-speaker + td p')).toHaveLength(0);
+  });
+
+  it('リンクを付けた画像から、空のリンクや段落が残らないことの確認に成功。', () => {
+    const $ = renderScript(
+      [
+        '#### 話し手A',
+        '[![](assets/a.png)](https://example.com)',
+        '台詞。',
+      ].join('\n'),
+    );
+
+    expect($('tbody tr')).toHaveLength(1);
+    expect($('tbody td[rowspan] img').attr('src')).toBe('assets/a.png');
+    expect($('tbody a')).toHaveLength(0);
+    expect($('tbody td.col-speaker + td p')).toHaveLength(1);
+    expect($('tbody td.col-speaker + td').text().trim()).toBe('台詞。');
+  });
+});
+
+describe('本文を挟まない画像', () => {
+  it('2 枚続けた画像が、どちらも行に残ることの確認に成功。', () => {
+    const rows = readSlideRows(
+      [
+        '![](assets/a.png)',
+        '',
+        '![](assets/b.png)',
+        '',
+        '#### 話し手A',
+        '台詞。',
+      ].join('\n'),
+    );
+
+    expect(rows).toEqual([
+      { slide: 'assets/a.png', speaker: '', progress: '' },
+      { slide: 'assets/b.png', speaker: '話し手A', progress: '台詞。' },
+    ]);
+  });
+
+  it('台本の末尾の画像だけが、行に残ることの確認に成功。', () => {
+    const rows = readSlideRows(
+      ['#### 話し手A', '台詞。', '', '![](assets/a.png)'].join('\n'),
+    );
+
+    expect(rows).toEqual([
+      { slide: '', speaker: '話し手A', progress: '台詞。' },
+      { slide: 'assets/a.png', speaker: '', progress: '' },
+    ]);
+  });
+
+  it('話し手の直後の 2 枚の画像のうち、1 枚目が話し手の行に入ることの確認に成功。', () => {
+    const rows = readSlideRows(
+      ['#### 話し手A', '![](assets/a.png)', '![](assets/b.png)'].join('\n'),
+    );
+
+    expect(rows).toEqual([
+      { slide: 'assets/a.png', speaker: '話し手A', progress: '' },
+      { slide: 'assets/b.png', speaker: '', progress: '' },
+    ]);
+  });
+
+  it('話し手の前後の画像のうち、後の画像が話し手の行に入ることの確認に成功。', () => {
+    const rows = readSlideRows(
+      [
+        '![](assets/a.png)',
+        '',
+        '#### 話し手A',
+        '![](assets/b.png)',
+        '台詞。',
+      ].join('\n'),
+    );
+
+    expect(rows).toEqual([
+      { slide: 'assets/a.png', speaker: '', progress: '' },
+      { slide: 'assets/b.png', speaker: '話し手A', progress: '台詞。' },
+    ]);
+  });
+
+  it('画像だけの行の後の画像の行に、次の行が結合されることの確認に成功。', () => {
+    const $ = renderScript(
+      [
+        '![](assets/a.png)',
+        '',
+        '![](assets/b.png)',
+        '',
+        '#### 話し手A',
+        '一。',
+        '',
+        '#### 話し手B',
+        '二。',
+      ].join('\n'),
+    );
+
+    expect(
+      $('tbody td[rowspan]')
+        .toArray()
+        .map((td) => $(td).attr('rowspan')),
+    ).toEqual(['1', '2']);
+  });
+
+  it('改ページの後の末尾の画像が、改ページ付きの行になることの確認に成功。', () => {
+    const $ = renderScript(
+      [
+        '#### 話し手A',
+        '台詞。',
+        '',
+        '---',
+        '---',
+        '',
+        '![](assets/a.png)',
+      ].join('\n'),
+    );
+
+    const $rows = $('tbody tr');
+    expect($rows).toHaveLength(2);
+    expect($rows.eq(1).hasClass('page-break')).toBe(true);
+    expect($rows.eq(1).find('img').attr('src')).toBe('assets/a.png');
+  });
+});
+
 describe('改ページ', () => {
   it('`---` を 2 回続けると、次の行が改ページになることの確認に成功。', () => {
     const $ = renderScript(

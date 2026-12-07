@@ -65,6 +65,8 @@ export interface RowState {
   currentNotesEls: cheerio.Cheerio<any>[];
   /** 次の行に割り当てるスライド画像。 */
   pendingSlideImg: cheerio.Cheerio<any> | null;
+  /** `pendingSlideImg` が、現在の話し手より前に書かれた画像かどうか。 */
+  isPendingImgBeforeSpeaker: boolean;
   /** 次に生成する行に改ページのクラスを付与するかどうか。 */
   isNextPageBreak: boolean;
 }
@@ -78,6 +80,7 @@ export function createRowState(): RowState {
     currentProgressEls: [],
     currentNotesEls: [],
     pendingSlideImg: null,
+    isPendingImgBeforeSpeaker: false,
     isNextPageBreak: false,
   };
 }
@@ -85,11 +88,14 @@ export function createRowState(): RowState {
 /**
  * 蓄積した状態から `<tr>` を生成して `<tbody>` に追加し、行の状態をリセットする。
  * 話し手、進行、ト書きがいずれも空の場合はスキップする。
+ * `keepImageOnlyRow` を指定すると、未配置のスライド画像があれば、画像だけの行を生成する。
+ * 指定しない場合、その画像は次の行に持ち越される。
  */
 export function flushRow(
   $: cheerio.CheerioAPI,
   $tbody: cheerio.Cheerio<any>,
   state: RowState,
+  { keepImageOnlyRow = false }: { keepImageOnlyRow?: boolean } = {},
 ): void {
   const {
     currentSpeaker,
@@ -100,7 +106,8 @@ export function flushRow(
   if (
     !currentSpeaker &&
     currentProgressEls.length === 0 &&
-    currentNotesEls.length === 0
+    currentNotesEls.length === 0 &&
+    !(keepImageOnlyRow && pendingSlideImg)
   )
     return;
 
@@ -143,10 +150,113 @@ export function flushRow(
 }
 
 /**
+ * 要素の端にある、改行 (`br`)、空白だけの文字列、コメントを取り除く。
+ * 対象の端は、`leading` (先頭) と `trailing` (末尾) で指定する。
+ */
+function trimBlankEdges(
+  $: cheerio.CheerioAPI,
+  $el: cheerio.Cheerio<any>,
+  { leading, trailing }: { leading: boolean; trailing: boolean },
+): void {
+  const isBlank = (node: any): boolean =>
+    node.type === 'comment' ||
+    (node.type === 'text' && node.data.trim() === '') ||
+    (node.type === 'tag' && node.name === 'br');
+
+  const nodes = $el.contents().toArray();
+  const start = nodes.findIndex((node) => !isBlank(node));
+  const end = nodes.findLastIndex((node) => !isBlank(node));
+  if (start === -1) {
+    if (leading || trailing) $(nodes).remove();
+    return;
+  }
+  if (leading) $(nodes.slice(0, start)).remove();
+  if (trailing) $(nodes.slice(end + 1)).remove();
+}
+
+/**
+ * 要素の内容を、画像の位置で分割する。
+ *
+ * `fragments` は画像の前後の内容で、要素数は `images` より 1 つ多い。
+ * 各断片は元の要素と同じタグと属性を持ち、内容が無い断片は子ノードを持たない。
+ * 装飾などの内側に画像がある場合は、その装飾を画像の前後に分ける。
+ * 画像と接する側の端にある改行と空白は、取り除く。
+ */
+function splitAtImages(
+  $: cheerio.CheerioAPI,
+  $el: cheerio.Cheerio<any>,
+): { fragments: cheerio.Cheerio<any>[]; images: cheerio.Cheerio<any>[] } {
+  const fragments: cheerio.Cheerio<any>[] = [];
+  const images: cheerio.Cheerio<any>[] = [];
+  let $current = $el.clone().empty();
+
+  const cutAt = ($img: cheerio.Cheerio<any>): void => {
+    fragments.push($current);
+    images.push($img);
+    $current = $el.clone().empty();
+  };
+
+  $el.contents().each((_, node) => {
+    const $node = $(node);
+    if ($node.is('img')) {
+      cutAt($node.clone());
+    } else if ($node.find('img').length === 0) {
+      $current.append($node.clone());
+    } else {
+      const inner = splitAtImages($, $node);
+      inner.fragments.forEach(($fragment, index) => {
+        const $img = inner.images[index - 1];
+        if ($img) cutAt($img);
+        if ($fragment.contents().length > 0) $current.append($fragment);
+      });
+    }
+  });
+
+  fragments.push($current);
+  fragments.forEach(($fragment, index) => {
+    trimBlankEdges($, $fragment, {
+      leading: index > 0,
+      trailing: index < images.length,
+    });
+  });
+  return { fragments, images };
+}
+
+/**
+ * 画像を、次の行のスライドとして保持する。
+ *
+ * 話し手だけの行は画像と同じ行にし、それ以外は直前の行を確定する。
+ * 行は画像を 1 枚だけ持つ。話し手より前に書かれた未配置の画像がある場合は、
+ * その画像を話し手の無い行にして、後の画像を話し手の行に入れる。
+ */
+function placeSlideImage(
+  $: cheerio.CheerioAPI,
+  $img: cheerio.Cheerio<any>,
+  $tbody: cheerio.Cheerio<any>,
+  state: RowState,
+): void {
+  const speaker = state.currentSpeaker;
+  const isSpeakerOnly =
+    !!speaker &&
+    state.currentProgressEls.length === 0 &&
+    state.currentNotesEls.length === 0 &&
+    (!state.pendingSlideImg || state.isPendingImgBeforeSpeaker);
+
+  // 画像と同じ行にする話し手は、直前の行の確定に含めない。
+  if (isSpeakerOnly) state.currentSpeaker = '';
+  flushRow($, $tbody, state, { keepImageOnlyRow: true });
+  state.currentSpeaker = isSpeakerOnly ? speaker : '';
+  state.currentSlideTd = null;
+  state.pendingSlideImg = $img;
+  state.isPendingImgBeforeSpeaker = false;
+}
+
+/**
  * `md-content` 内の要素をスライド、話し手、進行、ト書きに振り分けて状態に蓄積する。
  *
  * - `page-break-marker`: 改ページ。行を確定し、次の行に `page-break` のクラスを付与する。
- * - `img`、または `img` を含む `p`: スライド列。行の区切りを兼ねる。
+ * - `img`: スライド列。行の区切りを兼ねる。
+ * - `img` を含む `p`: 画像はスライド列。画像の前の内容は直前の行、後の内容は画像の行の進行列。
  * - `h4`: 話し手列。行の区切りを兼ねる。
  * - `h4` 以外の見出し: ト書き列。`div` に変換して追加する。
  * - その他: 進行列。
@@ -168,26 +278,27 @@ export function classifyElement(
     return;
   }
 
-  if (tagName === 'img' || (tagName === 'p' && $el.find('img').length > 0)) {
-    const $img = tagName === 'img' ? $el : $el.find('img').first();
-    const isSpeakerOnly =
-      !!state.currentSpeaker &&
-      state.currentProgressEls.length === 0 &&
-      state.currentNotesEls.length === 0;
-    if (isSpeakerOnly) {
-      state.currentSlideTd = null;
-    } else {
-      flushRow($, $tbody, state);
-      state.currentSpeaker = '';
-      state.currentSlideTd = null;
-    }
-    state.pendingSlideImg = $img.clone();
+  if (tagName === 'img') {
+    placeSlideImage($, $el.clone(), $tbody, state);
+    return;
+  }
+
+  if (tagName === 'p' && $el.find('img').length > 0) {
+    const { fragments, images } = splitAtImages($, $el);
+    fragments.forEach(($fragment, index) => {
+      const $img = images[index - 1];
+      if ($img) placeSlideImage($, $img, $tbody, state);
+      if ($fragment.contents().length > 0) {
+        state.currentProgressEls.push($fragment);
+      }
+    });
     return;
   }
 
   if (tagName === 'h4') {
     flushRow($, $tbody, state);
     state.currentSpeaker = $el.html() || '';
+    state.isPendingImgBeforeSpeaker = state.pendingSlideImg !== null;
     return;
   }
 
@@ -330,7 +441,7 @@ export function buildScriptDocument(
   $('#md-content')
     .children()
     .each((_, el) => classifyElement($, el, $tbody, state));
-  flushRow($, $tbody, state);
+  flushRow($, $tbody, state, { keepImageOnlyRow: true });
 
   $('#md-content').remove();
   return $;
