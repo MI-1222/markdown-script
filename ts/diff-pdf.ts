@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { pathToFileURL } from 'url';
 import { execFileSync } from 'child_process';
 import puppeteer from 'puppeteer';
 
@@ -225,13 +226,13 @@ export function generateDiffHtml(
   <style>
     @font-face {
       font-family: 'Noto Sans JP';
-      src: url('file://${path.join(FONTS_DIR, 'NotoSansJP-Regular.ttf')}') format('truetype');
+      src: url("${pathToFileURL(path.join(FONTS_DIR, 'NotoSansJP-Regular.ttf')).href}") format('truetype');
       font-weight: 400;
       font-style: normal;
     }
     @font-face {
       font-family: 'Noto Sans JP';
-      src: url('file://${path.join(FONTS_DIR, 'NotoSansJP-Bold.ttf')}') format('truetype');
+      src: url("${pathToFileURL(path.join(FONTS_DIR, 'NotoSansJP-Bold.ttf')).href}") format('truetype');
       font-weight: 700;
       font-style: normal;
     }
@@ -369,7 +370,9 @@ export async function exportDiffPdf(
 
   try {
     const page = await browser.newPage();
-    await page.goto(`file://${diffHtmlPath}`, { waitUntil: 'networkidle0' });
+    await page.goto(pathToFileURL(diffHtmlPath).href, {
+      waitUntil: 'networkidle0',
+    });
     await page.evaluateHandle('document.fonts.ready');
 
     await page.pdf({

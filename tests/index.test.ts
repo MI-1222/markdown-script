@@ -597,3 +597,11 @@ describe('include と BOM の除去', () => {
     expect($.html()).not.toContain('\uFEFF');
   });
 });
+
+describe('画像の基準になる URL', () => {
+  it('台本の置き場所の `#`、`?`、`%` がエンコードされ、末尾に `/` が付くことの確認に成功。', () => {
+    const $ = buildScriptDocument('', '/work/a#b?c%41');
+
+    expect($('head > base').attr('href')).toBe('file:///work/a%23b%3Fc%2541/');
+  });
+});

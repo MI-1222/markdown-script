@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { pathToFileURL } from 'url';
 import puppeteer from 'puppeteer';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -80,6 +81,30 @@ async function renderPdf(name: string, markdown: string): Promise<PdfPages> {
   const pdfPath = path.join(outputDir, `${name}.pdf`);
   fs.renameSync(path.join(outputDir, 'output.pdf'), pdfPath);
   return readPdf(pdfPath);
+}
+
+/**
+ * HTML を Chrome で開き、`@font-face` で指定したフォントを読み込んで、それぞれの状態を返す。
+ * PDF のフォント名では、OS に同じ名前のフォントがある場合に、指定したファイルを読めたかを区別できない。
+ */
+async function loadFontFaces(htmlPath: string): Promise<unknown> {
+  const browser = await puppeteer.launch({
+    headless: true,
+    args: ['--no-sandbox', '--disable-setuid-sandbox'],
+  });
+  try {
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(htmlPath).href, {
+      waitUntil: 'networkidle0',
+    });
+    // テストの型定義は DOM を含まないため、式を文字列で渡す。
+    return await page.evaluate(
+      `Promise.all([...document.fonts].map((face) =>
+        face.load().then((loaded) => loaded.status, () => 'error')))`,
+    );
+  } finally {
+    await browser.close();
+  }
 }
 
 /** ページの文字に、表の見出し行の 4 つの文字が含まれていることを検査する。 */
@@ -222,5 +247,76 @@ describe.skipIf(shouldSkip)('PDF の生成 (Chrome が必要)', () => {
     } finally {
       fs.rmSync(outputPdfPath, { recursive: true, force: true });
     }
+  });
+
+  it('置き場所のパスに URL の記号がある場合に、台本と差分の PDF で文字、画像、フォントが読み込まれることの確認に成功。', async () => {
+    // `#`、`?`、`%` は URL で特別な意味を持ち、`'` は CSS の文字列を閉じる。
+    const specialRoot = path.join(tempRoot, "a#b?c%41 d'e");
+    const assetsDir = path.join(specialRoot, 'src', 'assets');
+    const docsDir = path.join(specialRoot, 'src', 'docs');
+    fs.mkdirSync(assetsDir, { recursive: true });
+    fs.mkdirSync(docsDir, { recursive: true });
+    fs.cpSync(path.join(tempRoot, 'dist'), path.join(specialRoot, 'dist'), {
+      recursive: true,
+    });
+    for (const name of ['node_modules', 'fonts']) {
+      fs.symlinkSync(
+        path.join(REPOSITORY_ROOT, name),
+        path.join(specialRoot, name),
+      );
+    }
+    fs.copyFileSync(
+      path.join(REPOSITORY_ROOT, 'styles.css'),
+      path.join(specialRoot, 'styles.css'),
+    );
+    fs.copyFileSync(
+      path.join(REPOSITORY_ROOT, 'example', 'src', 'assets', '日本語例.png'),
+      path.join(assetsDir, '日本語例.png'),
+    );
+    fs.writeFileSync(
+      path.join(docsDir, 'index.md'),
+      '![見本](assets/日本語例.png)\n\n#### 案内役\n\n台本の台詞。\n',
+    );
+
+    execFileSync(process.execPath, ['dist/index.js'], {
+      cwd: specialRoot,
+      stdio: 'pipe',
+    });
+
+    const scriptPdfPath = path.join(specialRoot, 'src', 'output', 'output.pdf');
+    const scriptPdf = await readPdf(scriptPdfPath);
+    const scriptBytes = fs.readFileSync(scriptPdfPath, 'latin1');
+    expect(scriptPdf.pageTexts.join('')).toContain('台本の台詞。');
+    // 読み込みに失敗した画像は、元の画像と同じ寸法では埋め込まれない。
+    expect(scriptBytes).toContain('/Width 1920');
+    // Regular、Medium、Bold の 3 件。
+    expect(
+      await loadFontFaces(
+        path.join(specialRoot, 'src', 'output', 'output.html'),
+      ),
+    ).toEqual(['loaded', 'loaded', 'loaded']);
+
+    // 差分の PDF は、git の履歴を作らずに、書き出しの関数を直接呼んで確かめる。
+    execFileSync(
+      process.execPath,
+      [
+        '-e',
+        `const fs = require('fs');
+         const path = require('path');
+         const diff = require('./dist/diff-pdf.js');
+         const htmlPath = path.resolve('src/output/diff.html');
+         fs.writeFileSync(htmlPath, diff.generateDiffHtml('+差分の台詞。'));
+         diff.exportDiffPdf(htmlPath, path.resolve('src/output/diff.pdf'));`,
+      ],
+      { cwd: specialRoot, stdio: 'pipe' },
+    );
+
+    const diffPdfPath = path.join(specialRoot, 'src', 'output', 'diff.pdf');
+    const diffPdf = await readPdf(diffPdfPath);
+    expect(diffPdf.pageTexts.join('')).toContain('差分の台詞。');
+    // Regular、Bold の 2 件。
+    expect(
+      await loadFontFaces(path.join(specialRoot, 'src', 'output', 'diff.html')),
+    ).toEqual(['loaded', 'loaded']);
   });
 });

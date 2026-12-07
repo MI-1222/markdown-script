@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { pathToFileURL } from 'url';
 import MarkdownIt from 'markdown-it';
 import markdownItInclude from 'markdown-it-include';
 import markdownItNamedHeaders from 'markdown-it-named-headers';
@@ -336,7 +337,7 @@ function buildFontFaceCss(fontsDir: string): string {
     css += `
       @font-face {
         font-family: 'Noto Sans JP';
-        src: url('file://${regularPath}') format('truetype');
+        src: url("${pathToFileURL(regularPath).href}") format('truetype');
         font-weight: 400;
         font-style: normal;
       }
@@ -346,7 +347,7 @@ function buildFontFaceCss(fontsDir: string): string {
     css += `
       @font-face {
         font-family: 'Noto Sans JP';
-        src: url('file://${mediumPath}') format('truetype');
+        src: url("${pathToFileURL(mediumPath).href}") format('truetype');
         font-weight: 500;
         font-style: normal;
       }
@@ -356,7 +357,7 @@ function buildFontFaceCss(fontsDir: string): string {
     css += `
       @font-face {
         font-family: 'Noto Sans JP';
-        src: url('file://${boldPath}') format('truetype');
+        src: url("${pathToFileURL(boldPath).href}") format('truetype');
         font-weight: 700;
         font-style: normal;
       }
@@ -395,7 +396,7 @@ export function buildScriptDocument(
 <head>
   <meta charset="UTF-8">
   <title>Script</title>
-  <base href="file://${srcBasePath}/">
+  <base>
 </head>
 <body>
   <table>
@@ -413,6 +414,8 @@ export function buildScriptDocument(
 </body>
 </html>
 `);
+  // 画像の相対パスの基準。末尾の `/` が無いと、1 つ上のディレクトリが基準になる。
+  $('head > base').attr('href', pathToFileURL(`${srcBasePath}/`).href);
 
   $('#md-content blockquote, #md-content .markdown-alert').addClass(
     'center-text',
@@ -477,7 +480,9 @@ async function generatePDF(outputDir: string): Promise<void> {
 
   try {
     const page = await browser.newPage();
-    await page.goto(`file://${outputHtmlPath}`, { waitUntil: 'networkidle0' });
+    await page.goto(pathToFileURL(outputHtmlPath).href, {
+      waitUntil: 'networkidle0',
+    });
     await page.evaluateHandle('document.fonts.ready');
     await page.emulateMediaType('print');
 
