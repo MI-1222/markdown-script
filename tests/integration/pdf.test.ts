@@ -1,4 +1,4 @@
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -194,5 +194,33 @@ describe.skipIf(shouldSkip)('PDF の生成 (Chrome が必要)', () => {
     });
     // 最後の行まで、PDF に書き出されている。
     expect(pageTexts.join('')).toContain('台詞80。');
+  });
+
+  it('PDF の書き出しに失敗した場合に、プロセスが終了コード 1 で終了することの確認に成功。', () => {
+    const docsDir = path.join(tempRoot, 'src', 'docs');
+    fs.mkdirSync(docsDir, { recursive: true });
+    fs.writeFileSync(path.join(docsDir, 'failure.md'), '#### 案内役\n台詞。\n');
+
+    // 出力先と同じ名前のディレクトリを置き、ブラウザの起動後に書き出しを失敗させる。
+    const outputPdfPath = path.join(tempRoot, 'src', 'output', 'output.pdf');
+    fs.mkdirSync(outputPdfPath, { recursive: true });
+
+    try {
+      const result = spawnSync(
+        process.execPath,
+        ['dist/index.js', 'docs/failure.md'],
+        { cwd: tempRoot, encoding: 'utf8', timeout: 60_000 },
+      );
+
+      // 時間切れで打ち切った場合は、`error` が設定される。
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(1);
+      // ブラウザの起動後の失敗であることを、書き出し直前のログで確かめる。
+      expect(result.stdout).toContain('PDF を書き出し中。');
+      expect(result.stderr).toContain('PDF の生成に失敗しました。');
+      expect(result.stderr).toContain('EISDIR');
+    } finally {
+      fs.rmSync(outputPdfPath, { recursive: true, force: true });
+    }
   });
 });

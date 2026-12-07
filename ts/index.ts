@@ -351,35 +351,41 @@ function writeHtmlOutput(html: string, outputDir: string): void {
   fs.writeFileSync(path.join(outputDir, 'output.html'), html);
 }
 
-/** Puppeteer で HTML を A4 の PDF として書き出す。 */
+/**
+ * Puppeteer で HTML を A4 の PDF として書き出す。
+ * 失敗した場合も、ブラウザは閉じる。
+ */
 async function generatePDF(outputDir: string): Promise<void> {
   const outputHtmlPath = path.join(outputDir, 'output.html');
+  const outputPdfPath = path.join(outputDir, 'output.pdf');
   console.log('Puppeteer を起動。');
   const browser = await puppeteer.launch({
     headless: true,
     args: ['--no-sandbox', '--disable-setuid-sandbox'],
   });
-  const page = await browser.newPage();
-  await page.goto(`file://${outputHtmlPath}`, { waitUntil: 'networkidle0' });
-  await page.evaluateHandle('document.fonts.ready');
-  await page.emulateMediaType('print');
 
-  const outputPdfPath = path.join(outputDir, 'output.pdf');
-  console.log('PDF を書き出し中。');
-  await page.pdf({
-    path: outputPdfPath,
-    format: 'A4',
-    margin: { top: '20px', bottom: '35px', left: '20px', right: '20px' },
-    printBackground: true,
-    displayHeaderFooter: true,
-    headerTemplate: '<span></span>',
-    footerTemplate: `
-      <div style="width:100%;text-align:center;font-size:10px;color:#555;font-family:sans-serif;">
-        <span class="pageNumber"></span> / <span class="totalPages"></span>
-      </div>`,
-  });
+  try {
+    const page = await browser.newPage();
+    await page.goto(`file://${outputHtmlPath}`, { waitUntil: 'networkidle0' });
+    await page.evaluateHandle('document.fonts.ready');
+    await page.emulateMediaType('print');
 
-  await browser.close();
+    console.log('PDF を書き出し中。');
+    await page.pdf({
+      path: outputPdfPath,
+      format: 'A4',
+      margin: { top: '20px', bottom: '35px', left: '20px', right: '20px' },
+      printBackground: true,
+      displayHeaderFooter: true,
+      headerTemplate: '<span></span>',
+      footerTemplate: `
+        <div style="width:100%;text-align:center;font-size:10px;color:#555;font-family:sans-serif;">
+          <span class="pageNumber"></span> / <span class="totalPages"></span>
+        </div>`,
+    });
+  } finally {
+    await browser.close();
+  }
   console.log(`PDF の生成に成功: ${outputPdfPath}`);
 }
 
