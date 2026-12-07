@@ -605,3 +605,37 @@ describe('画像の基準になる URL', () => {
     expect($('head > base').attr('href')).toBe('file:///work/a%23b%3Fc%2541/');
   });
 });
+
+describe('画像のパス', () => {
+  it('手元の画像の `#` と `?` はエンコードされ、外部の URL とエンコード済みの表記は変わらないことの確認に成功。', () => {
+    const $ = renderScript(
+      [
+        '![](assets/a#1#2.png)',
+        '![](assets/b?1?2.png)',
+        '<img src="assets/c#?.png">',
+        '![](assets/d%20e.png)',
+        '![](https://example.com/f.png?v=1#top)',
+        '![](//example.com/g.png?v=1)',
+        '![](HTTP://example.com/h.png?v=1)',
+        '<img src="data:image/svg+xml,<svg id=\'i\'/>#i">',
+        '<img src=" https://example.com/j.png?v=1">',
+      ].join('\n\n'),
+    );
+
+    expect(
+      $('tbody img')
+        .toArray()
+        .map((img) => $(img).attr('src')),
+    ).toEqual([
+      'assets/a%231%232.png',
+      'assets/b%3F1%3F2.png',
+      'assets/c%23%3F.png',
+      'assets/d%20e.png',
+      'https://example.com/f.png?v=1#top',
+      '//example.com/g.png?v=1',
+      'HTTP://example.com/h.png?v=1',
+      "data:image/svg+xml,<svg id='i'/>#i",
+      ' https://example.com/j.png?v=1',
+    ]);
+  });
+});

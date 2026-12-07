@@ -107,6 +107,25 @@ async function loadFontFaces(htmlPath: string): Promise<unknown> {
   }
 }
 
+/** HTML を Chrome で開き、各画像の元の幅を返す。読み込めなかった画像は 0 になる。 */
+async function readImageWidths(htmlPath: string): Promise<unknown> {
+  const browser = await puppeteer.launch({
+    headless: true,
+    args: ['--no-sandbox', '--disable-setuid-sandbox'],
+  });
+  try {
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(htmlPath).href, {
+      waitUntil: 'networkidle0',
+    });
+    return await page.evaluate(
+      `[...document.images].map((image) => image.naturalWidth)`,
+    );
+  } finally {
+    await browser.close();
+  }
+}
+
 /** ページの文字に、表の見出し行の 4 つの文字が含まれていることを検査する。 */
 function expectHeaderOnPage(pageText: string): void {
   for (const label of HEADER_LABELS) {
@@ -318,5 +337,36 @@ describe.skipIf(shouldSkip)('PDF の生成 (Chrome が必要)', () => {
     expect(
       await loadFontFaces(path.join(specialRoot, 'src', 'output', 'diff.html')),
     ).toEqual(['loaded', 'loaded']);
+  });
+
+  it('名前に `#`、`?`、`%` を含む画像が読み込まれることの確認に成功。', async () => {
+    const assetsDir = path.join(tempRoot, 'src', 'assets');
+    fs.mkdirSync(assetsDir, { recursive: true });
+    const source = path.join(
+      REPOSITORY_ROOT,
+      'example',
+      'src',
+      'assets',
+      'img01.png',
+    );
+    for (const name of ['a#1.png', 'b?1.png', 'c%41.png']) {
+      fs.copyFileSync(source, path.join(assetsDir, name));
+    }
+
+    // `%` の直後に 16 進数の 2 文字が続く名前は、`%25` と書く。
+    await renderPdf(
+      'image-names',
+      [
+        '![](assets/a#1.png)',
+        '![](assets/b?1.png)',
+        '![](assets/c%2541.png)',
+      ].join('\n\n'),
+    );
+
+    expect(
+      await readImageWidths(
+        path.join(tempRoot, 'src', 'output', 'output.html'),
+      ),
+    ).toEqual([1920, 1920, 1920]);
   });
 });

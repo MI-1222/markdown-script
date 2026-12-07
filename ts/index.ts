@@ -383,6 +383,16 @@ function injectStyles(
 }
 
 /**
+ * 手元の画像を指す `src` の `#` と `?` を、ファイル名の一部として読まれるようにエンコードする。
+ * スキームを持つ URL と `//` で始まる URL は、そのまま返す。
+ * `%XX` は、エンコード済みの表記として残す。
+ */
+function encodeLocalImagePath(src: string): string {
+  if (/^\s*(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(src)) return src;
+  return src.replace(/#/g, '%23').replace(/\?/g, '%3F');
+}
+
+/**
  * Markdown から変換した `rawHtml` を 4 列のテーブルに振り分け、cheerio のドキュメントとして返す。
  * スタイルとフォントは埋め込まない。ファイルは読み込まない。
  */
@@ -416,6 +426,11 @@ export function buildScriptDocument(
 `);
   // 画像の相対パスの基準。末尾の `/` が無いと、1 つ上のディレクトリが基準になる。
   $('head > base').attr('href', pathToFileURL(`${srcBasePath}/`).href);
+
+  $('#md-content img[src]').each((_, imgEl) => {
+    const $img = $(imgEl);
+    $img.attr('src', encodeLocalImagePath($img.attr('src') ?? ''));
+  });
 
   $('#md-content blockquote, #md-content .markdown-alert').addClass(
     'center-text',
