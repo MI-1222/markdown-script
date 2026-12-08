@@ -468,7 +468,8 @@ export function buildScriptDocument(
   );
 
   // 2 回以上連続する `hr` を検知し、改ページのマーカーに変換する。
-  $('#md-content hr').each((_, hrEl) => {
+  // 改ページを扱うのは直下の要素だけのため、引用や箇条書きの中の `hr` は水平線のまま残す。
+  $('#md-content > hr').each((_, hrEl) => {
     const $hr = $(hrEl);
     if (!$hr.parent().length) return;
 

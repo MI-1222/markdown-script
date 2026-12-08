@@ -593,6 +593,20 @@ describe('改ページ', () => {
     ]);
   });
 
+  it.each([
+    ['引用', ['> 前の台詞。', '> ---', '> ---']],
+    ['箇条書き', ['- 前の台詞。', '', '  ---', '', '  ---']],
+  ])(
+    '%sの中の 2 回の `---` が、改ページにならず水平線として残ることの確認に成功。',
+    (_, lines) => {
+      const $ = renderScript([...lines, '', '#### 話し手B', '二。'].join('\n'));
+
+      expect($('tbody hr')).toHaveLength(2);
+      expect($('tbody tr.page-break')).toHaveLength(0);
+      expect($('.page-break-marker')).toHaveLength(0);
+    },
+  );
+
   it('改ページの後で、スライド列の `rowspan` が前のページと結合されないことの確認に成功。', () => {
     const $ = renderScript(
       [
