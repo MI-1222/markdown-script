@@ -752,4 +752,32 @@ describe('画像のパス', () => {
       ' https://example.com/j.png?v=1',
     ]);
   });
+
+  it('`img` と `source` の `srcset` は、手元の画像の候補だけがエンコードされることの確認に成功。', () => {
+    const $ = renderScript(
+      [
+        '<img srcset="assets/a#1.png">',
+        '<img srcset="assets/b?1.png 1x,assets/c#?.png 2x, https://example.com/d.png?w=1,2#e 3x">',
+        '<img srcset="assets/f#1.png, data:image/svg+xml,<svg/>#g 2x,">',
+        '<img srcset="assets/全角\u3000#.png 100w">',
+        '<img srcset="https://example.com/i.png\n1x,assets/j#.png">',
+        '<img srcset="https://example.com/k.png\t1x,assets/l#.png">',
+        '<picture>\n<source srcset="assets/h#1.png">\n</picture>',
+      ].join('\n\n'),
+    );
+
+    expect(
+      $('tbody [srcset]')
+        .toArray()
+        .map((el) => $(el).attr('srcset')),
+    ).toEqual([
+      'assets/a%231.png',
+      'assets/b%3F1.png 1x,assets/c%23%3F.png 2x, https://example.com/d.png?w=1,2#e 3x',
+      'assets/f%231.png, data:image/svg+xml,<svg/>#g 2x,',
+      'assets/全角\u3000%23.png 100w',
+      'https://example.com/i.png\n1x,assets/j%23.png',
+      'https://example.com/k.png\t1x,assets/l%23.png',
+      'assets/h%231.png',
+    ]);
+  });
 });

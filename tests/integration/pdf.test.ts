@@ -360,6 +360,9 @@ describe.skipIf(shouldSkip)('PDF の生成 (Chrome が必要)', () => {
         '![](assets/a#1.png)',
         '![](assets/b?1.png)',
         '![](assets/c%2541.png)',
+        '<img srcset="assets/a#1.png">',
+        // `src` の画像は存在しないため、読み込めれば `source` の指定が使われている。
+        '<picture>\n<source srcset="assets/b?1.png">\n<img src="assets/none.png">\n</picture>',
       ].join('\n\n'),
     );
 
@@ -367,6 +370,6 @@ describe.skipIf(shouldSkip)('PDF の生成 (Chrome が必要)', () => {
       await readImageWidths(
         path.join(tempRoot, 'src', 'output', 'output.html'),
       ),
-    ).toEqual([1920, 1920, 1920]);
+    ).toEqual([1920, 1920, 1920, 1920, 1920]);
   });
 });

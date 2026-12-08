@@ -405,6 +405,21 @@ function encodeLocalImagePath(src: string): string {
 }
 
 /**
+ * `srcset` の各候補の URL に、`encodeLocalImagePath` を適用する。
+ * 区切りと記述子 (`2x`、`100w` など) は、そのまま残す。
+ *
+ * URL の範囲は HTML の仕様に合わせる。URL は ASCII の空白まで続き、
+ * URL の途中の `,` は区切りではない (`data:` URL など)。
+ */
+function encodeLocalImageSrcset(srcset: string): string {
+  return srcset.replace(
+    /([^\t\n\f\r ,](?:[^\t\n\f\r ]*[^\t\n\f\r ,])?)([^,]*)/g,
+    (_, url: string, descriptor: string) =>
+      `${encodeLocalImagePath(url)}${descriptor}`,
+  );
+}
+
+/**
  * Markdown から変換した `rawHtml` を 4 列のテーブルに振り分け、cheerio のドキュメントとして返す。
  * スタイルとフォントは埋め込まない。ファイルは読み込まない。
  */
@@ -442,6 +457,10 @@ export function buildScriptDocument(
   $('#md-content img[src]').each((_, imgEl) => {
     const $img = $(imgEl);
     $img.attr('src', encodeLocalImagePath($img.attr('src') ?? ''));
+  });
+  $('#md-content img[srcset], #md-content source[srcset]').each((_, el) => {
+    const $el = $(el);
+    $el.attr('srcset', encodeLocalImageSrcset($el.attr('srcset') ?? ''));
   });
 
   $('#md-content blockquote, #md-content .markdown-alert').addClass(
