@@ -924,6 +924,32 @@ describe('画像のパス', () => {
     );
   });
 
+  it('SVG の `image` の `href` と `xlink:href` は、書く順序によらず両方が残り、エンコードされることの確認に成功。', () => {
+    const html = renderScript(
+      [
+        '<svg><image href="assets/a#1.png" xlink:href="assets/b#1.png"/>',
+        '<image xlink:href="assets/c#1.png" href="assets/d#1.png"/></svg>',
+      ].join(''),
+    ).html();
+
+    expect(html).toContain(
+      '<image href="assets/a%231.png" xlink:href="assets/b%231.png">',
+    );
+    expect(html).toContain(
+      '<image xlink:href="assets/c%231.png" href="assets/d%231.png">',
+    );
+  });
+
+  it('話し手の列に読み直す場合も、`href` と `xlink:href` の両方が残ることの確認に成功。', () => {
+    const $ = renderScript(
+      '#### 話し手 <svg><image href="assets/a#1.png" xlink:href="assets/b#1.png"/></svg>\n\n本文',
+    );
+
+    expect($('tbody td.col-speaker').html()).toContain(
+      '<image href="assets/a%231.png" xlink:href="assets/b%231.png">',
+    );
+  });
+
   it('CSS の空白、エスケープ、閉じ忘れを、CSS の読み方に合わせて扱うことの確認に成功。', () => {
     const styles = [
       // 全角空白と NBSP は CSS の空白ではなく、URL の一部である。

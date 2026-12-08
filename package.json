@@ -26,6 +26,7 @@
     "markdown-it-github-alerts": "^1.0.1",
     "markdown-it-include": "^2.0.0",
     "markdown-it-named-headers": "^0.0.4",
+    "parse5-htmlparser2-tree-adapter": "^7.1.0",
     "puppeteer": "^24.43.1"
   },
   "devDependencies": {

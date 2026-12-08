@@ -6,6 +6,7 @@ import markdownItInclude from 'markdown-it-include';
 import markdownItNamedHeaders from 'markdown-it-named-headers';
 import markdownItGithubAlerts from 'markdown-it-github-alerts';
 import * as cheerio from 'cheerio';
+import { adapter as htmlparser2Adapter } from 'parse5-htmlparser2-tree-adapter';
 import puppeteer from 'puppeteer';
 
 /**
@@ -480,6 +481,29 @@ function encodeLocalCssUrls(css: string): string {
 }
 
 /**
+ * cheerio の読み込みで使う木構造のアダプタ。
+ *
+ * 標準のアダプタは、属性を接頭辞の無い名前で保持する。
+ * そのため、SVG の `href` と `xlink:href` を両方書くと、後に書いた値だけが残る。
+ * 重なる場合に限り、接頭辞を持つ側を `xlink:href` の形の別の名前で保持する。
+ */
+const treeAdapter: typeof htmlparser2Adapter = {
+  ...htmlparser2Adapter,
+  createElement(tagName, namespaceURI, attrs) {
+    return htmlparser2Adapter.createElement(
+      tagName,
+      namespaceURI,
+      attrs.map((attr) =>
+        attr.prefix &&
+        attrs.some((other) => other !== attr && other.name === attr.name)
+          ? { name: `${attr.prefix}:${attr.name}`, value: attr.value }
+          : attr,
+      ),
+    );
+  },
+};
+
+/**
  * Markdown から変換した `rawHtml` を 4 列のテーブルに振り分け、cheerio のドキュメントとして返す。
  * スタイルとフォントは埋め込まない。ファイルは読み込まない。
  */
@@ -487,7 +511,8 @@ export function buildScriptDocument(
   rawHtml: string,
   srcBasePath: string,
 ): cheerio.CheerioAPI {
-  const $ = cheerio.load(`
+  const $ = cheerio.load(
+    `
 <!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -510,15 +535,19 @@ export function buildScriptDocument(
   <div id="md-content" style="display:none;">${rawHtml}</div>
 </body>
 </html>
-`);
+`,
+    { treeAdapter },
+  );
   // 画像の相対パスの基準。末尾の `/` が無いと、1 つ上のディレクトリが基準になる。
   $('head > base').attr('href', pathToFileURL(`${srcBasePath}/`).href);
 
-  // 手元の画像を指す属性。SVG の `image` の `xlink:href` も、cheerio では `href` の名前で読み書きする。
+  // 手元の画像を指す属性。SVG の `image` の `xlink:href` は、単独なら `href` の名前で読み書きし、
+  // `href` と併記した場合だけ `xlink:href` の名前になる。
   for (const [selector, name] of [
     ['img', 'src'],
     ['video', 'poster'],
     ['image', 'href'],
+    ['image', 'xlink:href'],
   ] as const) {
     $(`#md-content ${selector}`).each((_, el) => {
       const $el = $(el);
