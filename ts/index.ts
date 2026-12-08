@@ -154,6 +154,37 @@ export function flushRow(
   state.currentNotesEls = [];
 }
 
+/** 改行 (`br`)、空白だけの文字列、コメントのいずれかであれば `true` を返す。 */
+function isBlankNode(node: any): boolean {
+  return (
+    node.type === 'comment' ||
+    (node.type === 'text' && node.data.trim() === '') ||
+    (node.type === 'tag' && node.name === 'br')
+  );
+}
+
+/**
+ * 要素を、スライド列へ移す 1 枚の画像として扱う場合は `true` を返す。
+ *
+ * 対象は `img` と、中身が `source` と 1 枚の `img` だけの `picture` である。
+ * 本文などを含む `picture` (閉じ忘れを含む) は、本文がスライド列へ移らないように除く。
+ * 除いた `picture` が段落の中にある場合は、中の `img` だけがスライド列へ移る。
+ */
+function isSlideImage(
+  $: cheerio.CheerioAPI,
+  $el: cheerio.Cheerio<any>,
+): boolean {
+  if ($el.is('img')) return true;
+  return (
+    $el.is('picture') &&
+    $el.children('img').length === 1 &&
+    $el
+      .contents()
+      .toArray()
+      .every((node) => isBlankNode(node) || $(node).is('source, img'))
+  );
+}
+
 /**
  * 要素の端にある、改行 (`br`)、空白だけの文字列、コメントを取り除く。
  * 対象の端は、`leading` (先頭) と `trailing` (末尾) で指定する。
@@ -163,14 +194,9 @@ function trimBlankEdges(
   $el: cheerio.Cheerio<any>,
   { leading, trailing }: { leading: boolean; trailing: boolean },
 ): void {
-  const isBlank = (node: any): boolean =>
-    node.type === 'comment' ||
-    (node.type === 'text' && node.data.trim() === '') ||
-    (node.type === 'tag' && node.name === 'br');
-
   const nodes = $el.contents().toArray();
-  const start = nodes.findIndex((node) => !isBlank(node));
-  const end = nodes.findLastIndex((node) => !isBlank(node));
+  const start = nodes.findIndex((node) => !isBlankNode(node));
+  const end = nodes.findLastIndex((node) => !isBlankNode(node));
   if (start === -1) {
     if (leading || trailing) $(nodes).remove();
     return;
@@ -180,7 +206,7 @@ function trimBlankEdges(
 }
 
 /**
- * 要素の内容を、画像の位置で分割する。
+ * 要素の内容を、画像の位置で分割する。画像の範囲は `isSlideImage` で決める。
  *
  * `fragments` は画像の前後の内容で、要素数は `images` より 1 つ多い。
  * 各断片は元の要素と同じタグと属性を持ち、内容が無い断片は子ノードを持たない。
@@ -203,7 +229,7 @@ function splitAtImages(
 
   $el.contents().each((_, node) => {
     const $node = $(node);
-    if ($node.is('img')) {
+    if (isSlideImage($, $node)) {
       cutAt($node.clone());
     } else if ($node.find('img').length === 0) {
       $current.append($node.clone());
@@ -233,6 +259,7 @@ function splitAtImages(
  * 話し手だけの行は画像と同じ行にし、それ以外は直前の行を確定する。
  * 行は画像を 1 枚だけ持つ。話し手より前に書かれた未配置の画像がある場合は、
  * その画像を話し手の無い行にして、後の画像を話し手の行に入れる。
+ * `picture` の中の改行 (`br`) は、スライド列の余白になるため取り除く。
  */
 function placeSlideImage(
   $: cheerio.CheerioAPI,
@@ -240,6 +267,7 @@ function placeSlideImage(
   $tbody: cheerio.Cheerio<any>,
   state: RowState,
 ): void {
+  $img.children('br').remove();
   const speaker = state.currentSpeaker;
   const isSpeakerOnly =
     !!speaker &&
@@ -262,7 +290,7 @@ function placeSlideImage(
  * - コメント: 出力しない。
  * - 裸のテキスト: 空白だけのものを除き、進行列。生の HTML のブロックの直後に、空行なしで書いた本文が当たる。
  * - `page-break-marker`: 改ページ。行を確定し、次の行に `page-break` のクラスを付与する。
- * - `img`: スライド列。行の区切りを兼ねる。
+ * - `img` と `picture`: スライド列。行の区切りを兼ねる。対象の `picture` は `isSlideImage` を参照。
  * - `img` を含む `p`: 画像はスライド列。画像の前の内容は直前の行、後の内容は画像の行の進行列。
  * - `h4`: 話し手列。行の区切りを兼ねる。
  * - `h4` 以外の見出し: ト書き列。`div` に変換して追加する。
@@ -291,7 +319,7 @@ export function classifyElement(
     return;
   }
 
-  if (tagName === 'img') {
+  if (isSlideImage($, $el)) {
     placeSlideImage($, $el.clone(), $tbody, state);
     return;
   }

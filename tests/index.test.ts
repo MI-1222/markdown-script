@@ -734,6 +734,86 @@ describe('画像の基準になる URL', () => {
   });
 });
 
+describe('`picture` の画像', () => {
+  const source = '<source media="print" srcset="assets/b.png">';
+  const image = '<img src="assets/a.png">';
+
+  it.each([
+    ['1 行', [`<picture>${source}${image}</picture>`]],
+    ['複数行', ['<picture>', `  ${source}`, `  ${image}`, '</picture>']],
+    [
+      '本文の直後の複数行',
+      ['前の台詞。', '<picture>', source, image, '</picture>'],
+    ],
+    [
+      '装飾の内側',
+      [
+        `<a href="https://example.com/"><picture>${source}${image}</picture></a>`,
+      ],
+    ],
+  ])(
+    '%s で書いた `picture` が、分かれずにスライド列へ入ることの確認に成功。',
+    (_, lines) => {
+      const $ = renderScript(lines.join('\n'));
+      const $picture = $('tbody td[rowspan] > picture');
+
+      expect(
+        $picture
+          .children()
+          .toArray()
+          .map((el) => $(el).prop('tagName')),
+      ).toEqual(['SOURCE', 'IMG']);
+      expect($('tbody picture, tbody source, tbody img')).toHaveLength(3);
+      expect($('tbody a')).toHaveLength(0);
+    },
+  );
+
+  const picture = `<picture>${source}${image}</picture>`;
+
+  it.each([
+    [
+      '本文の直後',
+      ['前の台詞。', picture],
+      [
+        { slide: '', speaker: '', progress: '前の台詞。' },
+        { slide: 'assets/a.png', speaker: '', progress: '' },
+      ],
+    ],
+    [
+      '話し手の直後',
+      ['#### 話し手A', picture, '台詞。'],
+      [{ slide: 'assets/a.png', speaker: '話し手A', progress: '台詞。' }],
+    ],
+    [
+      '同じ段落に 2 つ',
+      [picture, picture],
+      [
+        { slide: 'assets/a.png', speaker: '', progress: '' },
+        { slide: 'assets/a.png', speaker: '', progress: '' },
+      ],
+    ],
+  ])(
+    '%s の `picture` が、画像と同じ規則で行に分かれることの確認に成功。',
+    (_, lines, expected) => {
+      expect(readSlideRows(lines.join('\n'))).toEqual(expected);
+    },
+  );
+
+  it.each([
+    ['閉じ忘れた `picture`', ['<picture>', image, '', '台詞。']],
+    ['本文を含む `picture`', ['<picture>', image, '台詞。', '</picture>']],
+    [
+      '画像が 2 枚の `picture`',
+      ['<picture>', image, image, '</picture>', '台詞。'],
+    ],
+  ])('%s が、スライド列へ丸ごと移らないことの確認に成功。', (_, lines) => {
+    const $ = renderScript(lines.join('\n'));
+
+    expect($('tbody td[rowspan]').find('picture, img')).toHaveLength(0);
+    expect($('tbody td.col-speaker + td').text()).toContain('台詞。');
+  });
+});
+
 describe('画像のパス', () => {
   it('手元の画像の `#` と `?` はエンコードされ、外部の URL とエンコード済みの表記は変わらないことの確認に成功。', () => {
     const $ = renderScript(
