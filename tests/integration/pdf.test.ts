@@ -126,6 +126,33 @@ async function readImageWidths(htmlPath: string): Promise<unknown> {
   }
 }
 
+/**
+ * HTML を Chrome で開き、読み込みに成功した画像のファイル名を、名前順に返す。
+ * `document.images` に含まれない画像 (CSS の `url()` など) も対象になる。
+ */
+async function readLoadedImageNames(htmlPath: string): Promise<string[]> {
+  const browser = await puppeteer.launch({
+    headless: true,
+    args: ['--no-sandbox', '--disable-setuid-sandbox'],
+  });
+  try {
+    const page = await browser.newPage();
+    const names = new Set<string>();
+    page.on('requestfinished', (request) => {
+      const { pathname } = new URL(request.url());
+      if (pathname.endsWith('.png')) {
+        names.add(decodeURIComponent(path.posix.basename(pathname)));
+      }
+    });
+    await page.goto(pathToFileURL(htmlPath).href, {
+      waitUntil: 'networkidle0',
+    });
+    return [...names].sort();
+  } finally {
+    await browser.close();
+  }
+}
+
 /** ページの文字に、表の見出し行の 4 つの文字が含まれていることを検査する。 */
 function expectHeaderOnPage(pageText: string): void {
   for (const label of HEADER_LABELS) {
@@ -371,5 +398,50 @@ describe.skipIf(shouldSkip)('PDF の生成 (Chrome が必要)', () => {
         path.join(tempRoot, 'src', 'output', 'output.html'),
       ),
     ).toEqual([1920, 1920, 1920, 1920, 1920]);
+  });
+
+  it('`poster`、SVG の `image`、CSS の `url()` で指定した、名前に記号を含む画像が読み込まれることの確認に成功。', async () => {
+    const assetsDir = path.join(tempRoot, 'src', 'assets');
+    fs.mkdirSync(assetsDir, { recursive: true });
+    const source = path.join(
+      REPOSITORY_ROOT,
+      'example',
+      'src',
+      'assets',
+      'img01.png',
+    );
+    const names = [
+      'poster#.png',
+      'poster?.png',
+      'svg#.png',
+      'xlink#.png',
+      'attribute#.png',
+      'attribute?.png',
+      'element#.png',
+      '全角　#.png',
+    ];
+    for (const name of names) {
+      fs.copyFileSync(source, path.join(assetsDir, name));
+    }
+
+    await renderPdf(
+      'other-image-urls',
+      [
+        '#### 案内役',
+        '<video poster="assets/poster#.png"></video>\n<video poster="assets/poster?.png"></video>',
+        '<svg><image href="assets/svg#.png" width="80" height="45"/><image xlink:href="assets/xlink#.png" width="80" height="45"/></svg>',
+        '<div style="background-image: url(\'assets/attribute#.png\')">一</div>',
+        '<div style="background-image: url(assets/attribute?.png)">二</div>',
+        '<div style="background-image: url(assets/全角　#.png)">三</div>',
+        '<style>.sample { background-image: url("assets/element#.png"); }</style>',
+        '<div class="sample">四</div>',
+      ].join('\n\n'),
+    );
+
+    expect(
+      await readLoadedImageNames(
+        path.join(tempRoot, 'src', 'output', 'output.html'),
+      ),
+    ).toEqual([...names].sort());
   });
 });

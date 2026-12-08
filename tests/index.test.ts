@@ -874,4 +874,84 @@ describe('画像のパス', () => {
       'assets/h%231.png',
     ]);
   });
+
+  it('`poster`、SVG の `image`、CSS の `url()` は、手元の画像の指定だけがエンコードされることの確認に成功。', () => {
+    const $ = renderScript(
+      [
+        '<video poster="assets/a#1.png"></video>',
+        '<svg><image href="assets/b?1.png"/><image xlink:href="assets/c#1.png"/></svg>',
+        '<svg><rect style="fill:url(#g)"/><rect style="fill:url( \'#g\' )"/></svg>',
+        '<div style="background: URL(assets/d#1.png), url( \'assets/e?1.png\' )">一</div>',
+        '<div style=\'background: url("assets/f (1)#?.png")\'>二</div>',
+        '<div style="background: url(https://example.com/g.png?v=1#h), url(&quot;data:image/svg+xml,#i&quot;)">三</div>',
+        '<div style="content: \'url(j#.png)\' /* url(k#.png) */; background: url(assets/l#.png)">四</div>',
+        '<style>#m { background: url("assets/n#1.png"); }</style>',
+        '<video poster="https://example.com/o.png?v=1#p"></video>',
+        '<svg><image href="https://example.com/q.png?v=1#r"/></svg>',
+      ].join('\n\n'),
+    );
+
+    expect(
+      $('tbody video')
+        .toArray()
+        .map((el) => $(el).attr('poster')),
+    ).toEqual(['assets/a%231.png', 'https://example.com/o.png?v=1#p']);
+    expect(
+      $('tbody image')
+        .toArray()
+        .map((el) => $(el).attr('href')),
+    ).toEqual([
+      'assets/b%3F1.png',
+      'assets/c%231.png',
+      'https://example.com/q.png?v=1#r',
+    ]);
+    // `xlink:` の接頭辞は、出力する HTML に残る。
+    expect($.html()).toContain('xlink:href="assets/c%231.png"');
+    expect(
+      $('tbody [style]')
+        .toArray()
+        .map((el) => $(el).attr('style')),
+    ).toEqual([
+      'fill:url(#g)',
+      "fill:url( '#g' )",
+      "background: URL(assets/d%231.png), url( 'assets/e%3F1.png' )",
+      'background: url("assets/f (1)%23%3F.png")',
+      'background: url(https://example.com/g.png?v=1#h), url("data:image/svg+xml,#i")',
+      "content: 'url(j#.png)' /* url(k#.png) */; background: url(assets/l%23.png)",
+    ]);
+    expect($('tbody style').text()).toBe(
+      '#m { background: url("assets/n%231.png"); }',
+    );
+  });
+
+  it('CSS の空白、エスケープ、閉じ忘れを、CSS の読み方に合わせて扱うことの確認に成功。', () => {
+    const styles = [
+      // 全角空白と NBSP は CSS の空白ではなく、URL の一部である。
+      '.a{background:url(全角　#.png), url(b ?.png)}',
+      '.b{background:url("　#c.png")}',
+      // 文字列の外のエスケープされた引用符は、文字列の開始ではない。
+      ".it\\'s{} .c{background:url(d#.png)}",
+      '.d{content:"\\"url(e#.png)"; background:url(f#.png)}',
+      '.e{background:my-url(g#.png)}',
+      '.f{} /* url(h#.png)',
+      '.g{content:"url(i#.png)',
+    ];
+    const $ = renderScript(
+      styles.map((css) => `<style>${css}</style>`).join('\n\n'),
+    );
+
+    expect(
+      $('tbody style')
+        .toArray()
+        .map((el) => $(el).text()),
+    ).toEqual([
+      '.a{background:url(全角　%23.png), url(b %3F.png)}',
+      '.b{background:url("　%23c.png")}',
+      ".it\\'s{} .c{background:url(d%23.png)}",
+      '.d{content:"\\"url(e#.png)"; background:url(f%23.png)}',
+      '.e{background:my-url(g#.png)}',
+      '.f{} /* url(h#.png)',
+      '.g{content:"url(i#.png)',
+    ]);
+  });
 });

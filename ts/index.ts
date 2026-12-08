@@ -423,7 +423,7 @@ function injectStyles(
 }
 
 /**
- * 手元の画像を指す `src` の `#` と `?` を、ファイル名の一部として読まれるようにエンコードする。
+ * 手元の画像を指す URL の `#` と `?` を、ファイル名の一部として読まれるようにエンコードする。
  * スキームを持つ URL と `//` で始まる URL は、そのまま返す。
  * `%XX` は、エンコード済みの表記として残す。
  */
@@ -444,6 +444,38 @@ function encodeLocalImageSrcset(srcset: string): string {
     /([^\t\n\f\r ,](?:[^\t\n\f\r ]*[^\t\n\f\r ,])?)([^,]*)/g,
     (_, url: string, descriptor: string) =>
       `${encodeLocalImagePath(url)}${descriptor}`,
+  );
+}
+
+/**
+ * CSS の `url()` の URL に、`encodeLocalImagePath` を適用する。
+ * 文字列とコメントの中に書かれた `url()` は、そのまま残す。
+ * 空白は CSS の定義に合わせ、全角空白などは URL の一部とする。
+ *
+ * `#` で始まる URL は、SVG のグラデーションなど文書内の要素を指すため、変えない。
+ */
+function encodeLocalCssUrls(css: string): string {
+  const encode = (url: string): string =>
+    /^[\t\n\f\r ]*#/.test(url) ? url : encodeLocalImagePath(url);
+
+  // コメント、文字列 (直前の `url(` を含む)、引用符の無い `url()`、エスケープの順の選択肢。
+  // 文字列の外のエスケープは、`\'` を文字列の開始と読まないように読み飛ばす。
+  // 閉じ忘れた文字列も読み切り、同じ範囲を繰り返し走査しないようにする。
+  return css.replace(
+    /\/\*[\s\S]*?(?:\*\/|$)|((?<![\w-])url\([\t\n\f\r ]*)?("(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?)|((?<![\w-])url\([\t\n\f\r ]*)((?:\\[\s\S]|[^\t\n\f\r "'()\\])+)|\\[\s\S]/gi,
+    (
+      match: string,
+      quotedPrefix: string | undefined,
+      quoted: string | undefined,
+      barePrefix: string | undefined,
+      bare: string | undefined,
+    ) => {
+      if (quotedPrefix && quoted) {
+        return `${quotedPrefix}${quoted.charAt(0)}${encode(quoted.slice(1))}`;
+      }
+      if (barePrefix && bare) return `${barePrefix}${encode(bare)}`;
+      return match;
+    },
   );
 }
 
@@ -482,9 +514,25 @@ export function buildScriptDocument(
   // 画像の相対パスの基準。末尾の `/` が無いと、1 つ上のディレクトリが基準になる。
   $('head > base').attr('href', pathToFileURL(`${srcBasePath}/`).href);
 
-  $('#md-content img[src]').each((_, imgEl) => {
-    const $img = $(imgEl);
-    $img.attr('src', encodeLocalImagePath($img.attr('src') ?? ''));
+  // 手元の画像を指す属性。SVG の `image` の `xlink:href` も、cheerio では `href` の名前で読み書きする。
+  for (const [selector, name] of [
+    ['img', 'src'],
+    ['video', 'poster'],
+    ['image', 'href'],
+  ] as const) {
+    $(`#md-content ${selector}`).each((_, el) => {
+      const $el = $(el);
+      const url = $el.attr(name);
+      if (url !== undefined) $el.attr(name, encodeLocalImagePath(url));
+    });
+  }
+  $('#md-content [style]').each((_, el) => {
+    const $el = $(el);
+    $el.attr('style', encodeLocalCssUrls($el.attr('style') ?? ''));
+  });
+  $('#md-content style').each((_, el) => {
+    const $el = $(el);
+    $el.text(encodeLocalCssUrls($el.text()));
   });
   $('#md-content img[srcset], #md-content source[srcset]').each((_, el) => {
     const $el = $(el);
