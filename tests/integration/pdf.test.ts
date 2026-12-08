@@ -400,7 +400,7 @@ describe.skipIf(shouldSkip)('PDF の生成 (Chrome が必要)', () => {
     ).toEqual([1920, 1920, 1920, 1920, 1920]);
   });
 
-  it('`poster`、SVG の `image`、CSS の `url()` で指定した、名前に記号を含む画像が読み込まれることの確認に成功。', async () => {
+  it('`poster`、SVG の `image` と `feImage`、CSS の `url()` で指定した、名前に記号を含む画像が読み込まれることの確認に成功。', async () => {
     const assetsDir = path.join(tempRoot, 'src', 'assets');
     fs.mkdirSync(assetsDir, { recursive: true });
     const source = path.join(
@@ -415,6 +415,7 @@ describe.skipIf(shouldSkip)('PDF の生成 (Chrome が必要)', () => {
       'poster?.png',
       'svg#.png',
       'xlink#.png',
+      'filter#.png',
       'attribute#.png',
       'attribute?.png',
       'element#.png',
@@ -430,6 +431,7 @@ describe.skipIf(shouldSkip)('PDF の生成 (Chrome が必要)', () => {
         '#### 案内役',
         '<video poster="assets/poster#.png"></video>\n<video poster="assets/poster?.png"></video>',
         '<svg><image href="assets/svg#.png" width="80" height="45"/><image xlink:href="assets/xlink#.png" width="80" height="45"/></svg>',
+        '<svg><filter id="effect"><feImage href="assets/filter#.png"/></filter><rect width="80" height="45" filter="url(#effect)"/></svg>',
         '<div style="background-image: url(\'assets/attribute#.png\')">一</div>',
         '<div style="background-image: url(assets/attribute?.png)">二</div>',
         '<div style="background-image: url(assets/全角　#.png)">三</div>',

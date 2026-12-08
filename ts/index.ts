@@ -434,6 +434,14 @@ function encodeLocalImagePath(src: string): string {
 }
 
 /**
+ * 文書内の要素も指せる URL に、`encodeLocalImagePath` を適用する。
+ * `#` で始まる URL は、SVG のグラデーションなど文書内の要素を指すため、変えない。
+ */
+function encodeLocalImageReference(url: string): string {
+  return /^[\t\n\f\r ]*#/.test(url) ? url : encodeLocalImagePath(url);
+}
+
+/**
  * `srcset` の各候補の URL に、`encodeLocalImagePath` を適用する。
  * 区切りと記述子 (`2x`、`100w` など) は、そのまま残す。
  *
@@ -449,16 +457,11 @@ function encodeLocalImageSrcset(srcset: string): string {
 }
 
 /**
- * CSS の `url()` の URL に、`encodeLocalImagePath` を適用する。
+ * CSS の `url()` の URL に、`encodeLocalImageReference` を適用する。
  * 文字列とコメントの中に書かれた `url()` は、そのまま残す。
  * 空白は CSS の定義に合わせ、全角空白などは URL の一部とする。
- *
- * `#` で始まる URL は、SVG のグラデーションなど文書内の要素を指すため、変えない。
  */
 function encodeLocalCssUrls(css: string): string {
-  const encode = (url: string): string =>
-    /^[\t\n\f\r ]*#/.test(url) ? url : encodeLocalImagePath(url);
-
   // コメント、文字列 (直前の `url(` を含む)、引用符の無い `url()`、エスケープの順の選択肢。
   // 文字列の外のエスケープは、`\'` を文字列の開始と読まないように読み飛ばす。
   // 閉じ忘れた文字列も読み切り、同じ範囲を繰り返し走査しないようにする。
@@ -472,9 +475,11 @@ function encodeLocalCssUrls(css: string): string {
       bare: string | undefined,
     ) => {
       if (quotedPrefix && quoted) {
-        return `${quotedPrefix}${quoted.charAt(0)}${encode(quoted.slice(1))}`;
+        return `${quotedPrefix}${quoted.charAt(0)}${encodeLocalImageReference(quoted.slice(1))}`;
       }
-      if (barePrefix && bare) return `${barePrefix}${encode(bare)}`;
+      if (barePrefix && bare) {
+        return `${barePrefix}${encodeLocalImageReference(bare)}`;
+      }
       return match;
     },
   );
@@ -555,6 +560,16 @@ export function buildScriptDocument(
       if (url !== undefined) $el.attr(name, encodeLocalImagePath(url));
     });
   }
+  // `feImage` は大文字を含むタグ名で、タグ名のセレクタに一致しないため、`tagName` で絞り込む。
+  $('#md-content *')
+    .filter((_, el) => el.tagName === 'feImage')
+    .each((_, el) => {
+      const $el = $(el);
+      for (const name of ['href', 'xlink:href']) {
+        const url = $el.attr(name);
+        if (url !== undefined) $el.attr(name, encodeLocalImageReference(url));
+      }
+    });
   $('#md-content [style]').each((_, el) => {
     const $el = $(el);
     $el.attr('style', encodeLocalCssUrls($el.attr('style') ?? ''));

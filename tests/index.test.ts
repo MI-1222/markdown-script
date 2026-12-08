@@ -950,6 +950,30 @@ describe('画像のパス', () => {
     );
   });
 
+  it('SVG の `feImage` は、手元の画像の指定だけがエンコードされ、文書内の要素の指定は変わらないことの確認に成功。', () => {
+    const $ = renderScript(
+      [
+        '<svg><filter>',
+        '<feImage href="assets/a#1.png"/>',
+        '<feImage xlink:href="assets/b?1.png"/>',
+        '<feImage href="assets/c#1.png" xlink:href="assets/d#1.png"/>',
+        '<feImage href="#shape"/>',
+        '<feImage xlink:href=" #shape"/>',
+        '<feImage href="https://example.com/e.png?v=1#f"/>',
+        '</filter></svg>',
+      ].join(''),
+    );
+
+    expect($.html().match(/<feImage[^>]*>/g)).toEqual([
+      '<feImage href="assets/a%231.png">',
+      '<feImage xlink:href="assets/b%3F1.png">',
+      '<feImage href="assets/c%231.png" xlink:href="assets/d%231.png">',
+      '<feImage href="#shape">',
+      '<feImage xlink:href=" #shape">',
+      '<feImage href="https://example.com/e.png?v=1#f">',
+    ]);
+  });
+
   it('CSS の空白、エスケープ、閉じ忘れを、CSS の読み方に合わせて扱うことの確認に成功。', () => {
     const styles = [
       // 全角空白と NBSP は CSS の空白ではなく、URL の一部である。
