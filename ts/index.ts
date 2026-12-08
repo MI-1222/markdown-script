@@ -34,6 +34,10 @@ export function createMarkdownRenderer(srcBasePath: string): MarkdownIt {
     .use(markdownItNamedHeaders)
     .use(markdownItGithubAlerts);
 
+  // 下線で見出しを作る記法を無効にし、本文の直後の `---` を水平線として読む。
+  // 有効なままだと本文が `h2` になり、PDF に出力されない。
+  md.disable('lheading');
+
   // include の展開後のソースから BOM (U+FEFF) を除去する。
   md.core.ruler.after('include', 'strip_bom', (state) => {
     state.src = state.src.replace(/\uFEFF/g, '');

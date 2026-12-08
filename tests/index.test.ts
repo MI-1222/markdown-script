@@ -542,6 +542,57 @@ describe('改ページ', () => {
     expect($('tbody hr')).toHaveLength(1);
   });
 
+  it('本文の直後に空行なしで `---` を書いても、本文が残り、水平線と改ページになることの確認に成功。', () => {
+    const markdown = [
+      '前の台詞。',
+      '---',
+      '続きの台詞。',
+      '---',
+      '---',
+      '次の台詞。',
+    ].join('\n');
+
+    expect(readRows(markdown).map((row) => row.progress)).toEqual([
+      expect.stringMatching(/^前の台詞。\s*続きの台詞。$/),
+      '次の台詞。',
+    ]);
+
+    const $ = renderScript(markdown);
+    const $rows = $('tbody tr');
+    expect($rows.eq(0).find('hr')).toHaveLength(1);
+    expect($rows.eq(0).hasClass('page-break')).toBe(false);
+    expect($rows.eq(1).hasClass('page-break')).toBe(true);
+    expect($('tbody hr')).toHaveLength(1);
+  });
+
+  it('画像の直後に空行なしで `---` を書いても、画像が残り、水平線になることの確認に成功。', () => {
+    const $ = renderScript(['![](assets/a.png)', '---'].join('\n'));
+
+    const $rows = $('tbody tr');
+    expect($rows).toHaveLength(1);
+    expect($rows.eq(0).find('img').attr('src')).toBe('assets/a.png');
+    expect($rows.eq(0).find('hr')).toHaveLength(1);
+  });
+
+  it('本文、画像、`---` を空行なしで続けても、本文と画像が残ることの確認に成功。', () => {
+    const markdown = ['前の台詞。', '![](assets/a.png)', '---'].join('\n');
+
+    expect(readRows(markdown).map((row) => row.progress)).toEqual([
+      '前の台詞。',
+      '',
+    ]);
+
+    const $rows = renderScript(markdown)('tbody tr');
+    expect($rows.eq(1).find('img').attr('src')).toBe('assets/a.png');
+    expect($rows.eq(1).find('hr')).toHaveLength(1);
+  });
+
+  it('本文の次の行の `===` が見出しにならず、文字のまま進行列に残ることの確認に成功。', () => {
+    expect(readRows(['前の台詞。', '==='].join('\n'))).toEqual([
+      { speaker: '', progress: '前の台詞。\n===', notes: '' },
+    ]);
+  });
+
   it('改ページの後で、スライド列の `rowspan` が前のページと結合されないことの確認に成功。', () => {
     const $ = renderScript(
       [
