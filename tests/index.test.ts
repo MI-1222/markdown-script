@@ -315,6 +315,69 @@ describe('画像と同じ段落に書いた本文', () => {
   });
 });
 
+describe('生の HTML の直後に空行なしで書いた本文', () => {
+  it.each([
+    ['`div` の行', ['<div>小</div>', '台詞。'], '', '小\n台詞。'],
+    ['閉じタグ', ['<div>', '小', '</div>', '台詞。'], '', '小\n\n台詞。'],
+    ['`br`', ['<br>', '台詞。'], '', '台詞。'],
+    [
+      '画像のタグ',
+      ['<img src="assets/a.png">', '台詞。'],
+      'assets/a.png',
+      '台詞。',
+    ],
+    ['コメント', ['<!-- メモ --> 台詞。'], '', '台詞。'],
+    // HTML のブロック内の画像記法は解釈されず、記号のまま残る。
+    [
+      '`div` の行 (画像記法)',
+      ['<div>小</div>', '![](assets/a.png)'],
+      '',
+      '小\n![](assets/a.png)',
+    ],
+    [
+      'コメント (画像記法)',
+      ['<!-- メモ --> ![](assets/a.png) 台詞。'],
+      '',
+      '![](assets/a.png) 台詞。',
+    ],
+    ['インライン要素を挟む行', ['<br>', '前<b>中</b>後。'], '', '前中後。'],
+  ])(
+    '%sに続く本文が、進行列に残ることの確認に成功。',
+    (_, lines, slide, progress) => {
+      expect(readSlideRows(lines.join('\n'))).toEqual([
+        { slide, speaker: '', progress },
+      ]);
+    },
+  );
+
+  it('画像のタグに続く本文が、前の行ではなく画像の行に入ることの確認に成功。', () => {
+    const rows = readSlideRows(
+      [
+        '#### 話し手A',
+        '前の台詞。',
+        '',
+        '<img src="assets/a.png">',
+        '後の台詞。',
+      ].join('\n'),
+    );
+
+    expect(rows).toEqual([
+      { slide: '', speaker: '話し手A', progress: '前の台詞。' },
+      { slide: 'assets/a.png', speaker: '', progress: '後の台詞。' },
+    ]);
+  });
+
+  it('コメントだけの行が、話し手と画像の行を分けないことの確認に成功。', () => {
+    const rows = readSlideRows(
+      ['#### 話し手A', '', '<!-- メモ -->', '', '![](assets/a.png)'].join('\n'),
+    );
+
+    expect(rows).toEqual([
+      { slide: 'assets/a.png', speaker: '話し手A', progress: '' },
+    ]);
+  });
+});
+
 describe('本文を挟まない画像', () => {
   it('2 枚続けた画像が、どちらも行に残ることの確認に成功。', () => {
     const rows = readSlideRows(

@@ -253,8 +253,10 @@ function placeSlideImage(
 }
 
 /**
- * `md-content` 内の要素をスライド、話し手、進行、ト書きに振り分けて状態に蓄積する。
+ * `md-content` 直下のノードをスライド、話し手、進行、ト書きに振り分けて状態に蓄積する。
  *
+ * - コメント: 出力しない。
+ * - 裸のテキスト: 空白だけのものを除き、進行列。生の HTML のブロックの直後に、空行なしで書いた本文が当たる。
  * - `page-break-marker`: 改ページ。行を確定し、次の行に `page-break` のクラスを付与する。
  * - `img`: スライド列。行の区切りを兼ねる。
  * - `img` を含む `p`: 画像はスライド列。画像の前の内容は直前の行、後の内容は画像の行の進行列。
@@ -269,6 +271,12 @@ export function classifyElement(
   state: RowState,
 ): void {
   const $el = $(el);
+  if (el.type === 'comment') return;
+  if (el.type === 'text') {
+    if (el.data.trim() !== '') state.currentProgressEls.push($el.clone());
+    return;
+  }
+
   const tagName = el.tagName.toLowerCase();
 
   if (tagName === 'div' && $el.hasClass('page-break-marker')) {
@@ -456,8 +464,9 @@ export function buildScriptDocument(
 
   const $tbody = $('tbody');
   const state = createRowState();
+  // `children()` は要素だけを返し、裸のテキストが欠けるため、`contents()` で走査する。
   $('#md-content')
-    .children()
+    .contents()
     .each((_, el) => classifyElement($, el, $tbody, state));
   flushRow($, $tbody, state, { keepImageOnlyRow: true });
 
